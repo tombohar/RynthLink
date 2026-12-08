@@ -1,8 +1,9 @@
 # RynthAdapter
 
-Design draft. Nothing here is built yet.
-
 **Goal:** a client maker adds a small adapter and gets RynthAi, instead of writing a bot.
+
+**Status (2026-12-08):** first version built and tested offline. It has not yet run against a live
+server, or inside anyone else's client. See [Proven and not proven](#proven-and-not-proven).
 
 ## How can one Rynth work with clients built so differently?
 
@@ -15,7 +16,7 @@ server. A client that plays on an ACE server already receives the server's messa
 sends the player's actions in the server's format, whatever it is written in.
 
 ```
- their client                                  Rynth (separate program)
+ their client                                  rynth-adapter (separate program)
  ┌───────────────────┐   server messages    ┌──────────────────────────┐
  │ drawing, physics, │   position, clock    │ its own picture of the   │
  │ input, login      │ ───────────────────▶ │ world, RynthAi           │
@@ -30,40 +31,62 @@ sends the player's actions in the server's format, whatever it is written in.
 1. The player logs in. The server sends the client the character: skills, spells,
    enchantments. The adapter copies each message to Rynth.
 2. Rynth reads them and sees that a buff is missing.
-3. Rynth answers: "action `0x0048` (cast), spell number N".
+3. Rynth answers: "action `0x004A` (cast), this target, spell number N".
 4. The adapter hands that to the client's own send function. The client numbers it and
    sends it, as if the player had cast it.
 5. The server replies. The adapter copies the replies. Rynth sees that the buff landed.
 
 No step depends on how the client draws, stores or animates anything.
 
-## What an adapter looks like
+## Adding it to a client
 
-The same shape in C++, Rust or C#:
+Take one file, depending on the client's language:
+
+| Language | File |
+|---|---|
+| C++17, Windows | [clients/cpp/rynth_adapter.h](clients/cpp/rynth_adapter.h) ([example.cpp](clients/cpp/example.cpp) runs without a game) |
+| C# (.NET 8 or newer) | [clients/dotnet/RynthAdapterClient.cs](clients/dotnet/RynthAdapterClient.cs) |
+| Anything else | A TCP socket and [SPEC.md](SPEC.md) |
+
+Then connect it to the client in these places:
 
 ```text
-client receives a server message    ->  tell Rynth SERVER_MESSAGE
-player moves                        ->  tell Rynth POSE
-player types "/ra ..."              ->  tell Rynth COMMAND
+client receives a server message    ->  adapter.ServerMessage(bytes)
+player moves                        ->  adapter.Pose(...)
+server clock syncs                  ->  adapter.ServerTime(...)
+player types in chat                ->  if adapter.TryCommand(line): don't send it
+once a frame                        ->  adapter.Poll()
 
-Rynth says SEND_ACTION(type, data)  ->  client.send_game_action(type, data)
-Rynth says KEY(motion, down)        ->  client.hold_or_release(motion, down)
-Rynth says PRINT(text)              ->  client.chat.add(text)
+Rynth asks SendAction(type, data)   ->  client.send_game_action(type, data)
+Rynth asks Key(motion, down)        ->  client.hold_or_release(motion, down)
+Rynth asks Print(text)              ->  client.chat.add(text)
 ```
 
-The `client.` calls are the part that differs between clients.
+The `client.` calls are the part that differs between clients. Then work through
+[TESTS.md](TESTS.md).
+
+## Running Rynth
+
+`rynth-adapter` is built from RynthCore (branch `feature/adapter`, `docs/ADAPTER.md`). It is
+not in a release yet.
+
+```powershell
+rynth-adapter --plugin <folder>\RynthAi\RynthCore.Plugin.RynthAi.dll
+```
+
+Start it before logging the character in.
 
 ## Why the list is short
 
 RynthCore's headless host already runs RynthAi without the retail client. Its plugin
-host asks its own network session for 36 things:
+host asks its network session for 35 things:
 
 | Count | What | With an adapter |
 |---|---|---|
 | 21 | Use, cast, attack, move an item, wield, tell and so on | One job: send this action. Rynth builds the bytes. |
 | 5 | Movement key, autorun, stop, turn, jump | The adapter uses the client's controls |
 | 1 | The server's clock | The adapter passes it on |
-| 9 | World objects, chat, run speed, login state, timers | Rynth works these out itself |
+| 8 | World objects, chat, run speed, login state, timers | Rynth works these out itself |
 
 Retail-client habits are already handled in Rynth's host, so a new client doesn't have
 to copy them: "use" on a carried weapon becomes a wield, a weapon swap puts the old one
@@ -80,23 +103,34 @@ away first, and "use" on an item in an open corpse becomes a pickup.
 
 ## Proven and not proven
 
-Proven, per RynthCore `docs/HEADLESS.md` (2026-10-28): unedited RynthAi buffed, fought
-and looted on the headless host against a local ACE server.
+Proven offline, with a recorded ACE session standing in for the server:
+
+- Rynth builds the same objects, player and spellbook from copied messages as the client
+  that received them.
+- Commands, game actions, chat, movement, selection, logout and relogin, and a dropped
+  connection all work over the socket.
+- Unedited RynthAi loads, takes `/ra start`, starts its buff cycle and has the client send
+  identify, combat mode and item actions. It then waits for the server to answer, which a
+  recording can't.
+- The C++ header (x64 and x86) and the C# file both connect to the real program.
+
+Proven earlier, without an adapter (RynthCore `docs/HEADLESS.md`, 2026-10-28): unedited
+RynthAi buffed, fought and looted on the headless host against a local ACE server.
 
 Not proven:
 
-- That the same works when the server connection belongs to someone else's client.
-  This is the whole bet.
-- That clients cope with actions they didn't start.
-- Showing Rynth's panels inside the game.
+- A buff, fight and loot over the socket against a live server.
+- That a client someone else wrote copes with actions it didn't start. This is the real bet.
+- Showing Rynth's panels inside the game. Today Rynth is driven by chat commands.
 
-## First milestone
+## Next
 
-AC:Unreal buffing, fighting and looting with unedited RynthAi. Its bridge already reads
-incoming messages and sends actions. Then a second, very different client, to find what
-the first one let us wrongly assume.
+1. A live run with RynthCore's headless client playing the part of a third-party client.
+2. AC:Unreal buffing, fighting and looting with unedited RynthAi.
+3. A second, very different client, to find what the first one let us wrongly assume.
 
 ## Files
 
-- [SPEC.md](SPEC.md): draft of the adapter protocol
+- [SPEC.md](SPEC.md): the adapter protocol
 - [TESTS.md](TESTS.md): what an adapter has to pass
+- [clients/](clients): the client side, ready to copy

@@ -1,6 +1,7 @@
-# Adapter protocol, draft 0.1
+# Adapter protocol, version 1 (draft 0.2)
 
-Not implemented. Type numbers and layouts will change once a first adapter exists.
+Implemented by `rynth-adapter` and the files in `clients/`. Type numbers and layouts may
+still change after the first real client.
 
 ## Roles
 
@@ -13,12 +14,16 @@ One connection per game session. Several clients on one PC means one connection 
 ## Connection
 
 - TCP on `127.0.0.1` only. Rynth listens, the adapter connects.
-- Rynth writes the port and a random token to `%LOCALAPPDATA%\RynthCore\adapter.json`.
+- Rynth writes `{"port":N,"token":"..."}` to `%LOCALAPPDATA%\RynthCore\adapter.json` and
+  removes it when it stops.
 - A frame is `u32 length`, `u8 type`, body. Length counts the type and body.
   Integers and floats are little-endian. Largest frame: 16 MiB.
-- The first frame must be `HELLO` with the token. Otherwise Rynth closes the connection.
-- Connect before the character enters the world (see open questions).
+- The first frame must be `HELLO` with the token, within 5 seconds and under 64 KiB.
+  Otherwise Rynth closes the connection.
+- Connect before the character enters the world. Connected later, Rynth has missed the
+  login and asks the player to log out and in again.
 - Never forward the login request or anything else that holds the password.
+- No Rynth running is normal: the client carries on without it.
 
 ## Client to Rynth
 
@@ -33,18 +38,23 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x07` | SELECTION | `u32 objectId`, 0 for none | no |
 
 ```json
-{"protocol":1, "token":"...", "client":"ExampleClient 0.3",
+{"protocol":1, "token":"...", "client":"ExampleClient 0.3", "account":"name",
  "datDir":"C:\\...", "capabilities":["move","jump","select","own_actions"]}
 ```
 
+- **account:** the account name, never the password. Plugins see it as the account name.
+- **datDir:** where the client's dat files are, for spells, terrain and walls. Rynth opens
+  them for reading, so the client must not hold them exclusively.
 - **SERVER_MESSAGE:** after decryption and reassembly, in the order the server meant,
-  copied **before** the client handles it, including ones the client ignores.
+  copied **before** the client handles it, including ones the client ignores. Send them
+  all from the start of the session, character list included.
 - **POSE:** the position the client already reports to the server, plus a ground flag.
-  Send at least 10 times a second while it changes.
-- **SERVER_TIME:** send whenever the server syncs the clock. It comes in the packet
+  Send at least 10 times a second while it changes, and once a second when it doesn't.
+- **SERVER_TIME:** at each clock sync, or about once a second. It comes in the packet
   header, not in a game message, and enchantment timers need it.
-- **COMMAND:** only lines starting with a prefix Rynth listed in `HELLO_ACK`. The client
-  does not send those to the server.
+- **COMMAND:** only lines whose first word Rynth listed in `HELLO_ACK`. The client does
+  not send those to the server. Neither does Rynth: it prints a notice if no plugin
+  takes one.
 - **OWN_ACTION:** actions the client sends for the player. Without these, Rynth can
   miscount whether the character is busy.
 
@@ -61,6 +71,8 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x93` | FACE | `f32` degrees, 0 = north, clockwise | `move` |
 | `0x94` | JUMP | `f32 extent` (0 to 1), `f32 vx vy vz` | `jump` |
 | `0xA0` | SELECT | `u32 objectId` | `select` |
+
+Ignore a type you don't know.
 
 **SEND_ACTION:** the client wraps it as game message `0xF7B1` (`u32 sequence`,
 `u32 actionType`, payload) with its **own** sequence counter. The adapter does not need
@@ -83,6 +95,12 @@ to understand the payload.
 - Walking to a target when the server asks for it.
 - Reporting its position to the server as usual.
 - **Releasing every key Rynth held** if the connection drops or the player teleports.
+  The files in `clients/` do the first; call `ReleaseKeys` (C++) for the second.
+
+## Logging out
+
+Stay connected. When Rynth sees the server's logout it reloads its plugins and waits for
+the next login.
 
 ## What each capability unlocks
 
@@ -94,6 +112,8 @@ to understand the payload.
 | `select` | Rynth and the player share a target |
 | `own_actions` | Safer play alongside the bot |
 
+Without `move` or `jump`, plugins are told those calls failed.
+
 ## Planned, not designed
 
 - **Panels in game:** Rynth sends ImGui draw data, the client draws it and sends mouse
@@ -102,11 +122,10 @@ to understand the payload.
 
 ## Open questions
 
-1. A Rynth started or restarted mid-session has missed earlier messages. Either the
-   player logs in again, or the adapter keeps messages since login and replays them.
+1. A Rynth started or restarted mid-session needs a relog. The adapter could instead keep
+   the messages since login and replay them.
 2. How do clients react to actions they didn't start, such as pending item moves?
 3. Work on Rynth's side:
-   - Split the headless plugin host from its own network session.
-   - About 34 plugin functions RynthAi calls are still empty there (first count),
-     including vendor, trade and world markers.
+   - About 34 plugin functions RynthAi calls are still empty (first count), including
+     vendor, trade and world markers.
    - RynthAi still reads retail memory directly for the fellowship and the game clock.
