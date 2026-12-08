@@ -1,0 +1,112 @@
+# Adapter protocol, draft 0.1
+
+Not implemented. Type numbers and layouts will change once a first adapter exists.
+
+## Roles
+
+- **Client:** the game. It owns the server connection, login, movement and drawing.
+- **Adapter:** code in the client that speaks this protocol.
+- **Rynth:** a separate program that owns the bot and its own picture of the world.
+
+One connection per game session. Several clients on one PC means one connection each.
+
+## Connection
+
+- TCP on `127.0.0.1` only. Rynth listens, the adapter connects.
+- Rynth writes the port and a random token to `%LOCALAPPDATA%\RynthCore\adapter.json`.
+- A frame is `u32 length`, `u8 type`, body. Length counts the type and body.
+  Integers and floats are little-endian. Largest frame: 16 MiB.
+- The first frame must be `HELLO` with the token. Otherwise Rynth closes the connection.
+- Connect before the character enters the world (see open questions).
+- Never forward the login request or anything else that holds the password.
+
+## Client to Rynth
+
+| Type | Name | Body | Required |
+|---|---|---|---|
+| `0x01` | HELLO | JSON | yes |
+| `0x02` | SERVER_MESSAGE | A whole game message, opcode first | yes |
+| `0x03` | POSE | `u32 cell`, `f32 x y z`, `f32 qw qx qy qz`, `u8 onGround` | yes |
+| `0x04` | SERVER_TIME | `f64` server time | yes |
+| `0x05` | COMMAND | UTF-8 chat line the player typed | yes |
+| `0x06` | OWN_ACTION | `u32 actionType`, payload | if the client can |
+| `0x07` | SELECTION | `u32 objectId`, 0 for none | no |
+
+```json
+{"protocol":1, "token":"...", "client":"ExampleClient 0.3",
+ "datDir":"C:\\...", "capabilities":["move","jump","select","own_actions"]}
+```
+
+- **SERVER_MESSAGE:** after decryption and reassembly, in the order the server meant,
+  copied **before** the client handles it, including ones the client ignores.
+- **POSE:** the position the client already reports to the server, plus a ground flag.
+  Send at least 10 times a second while it changes.
+- **SERVER_TIME:** send whenever the server syncs the clock. It comes in the packet
+  header, not in a game message, and enchantment timers need it.
+- **COMMAND:** only lines starting with a prefix Rynth listed in `HELLO_ACK`. The client
+  does not send those to the server.
+- **OWN_ACTION:** actions the client sends for the player. Without these, Rynth can
+  miscount whether the character is busy.
+
+## Rynth to client
+
+| Type | Name | Body | Capability |
+|---|---|---|---|
+| `0x81` | HELLO_ACK | JSON: `protocol`, `commandPrefixes` | required |
+| `0x82` | SEND_ACTION | `u32 actionType`, payload | required |
+| `0x83` | PRINT | `u32 chatType`, UTF-8 text | required |
+| `0x90` | KEY | `u32 motion`, `u8 down`, `u8 run` | `move` |
+| `0x91` | AUTORUN | `u8 on` | `move` |
+| `0x92` | STOP | empty | `move` |
+| `0x93` | FACE | `f32` degrees, 0 = north, clockwise | `move` |
+| `0x94` | JUMP | `f32 extent` (0 to 1), `f32 vx vy vz` | `jump` |
+| `0xA0` | SELECT | `u32 objectId` | `select` |
+
+**SEND_ACTION:** the client wraps it as game message `0xF7B1` (`u32 sequence`,
+`u32 actionType`, payload) with its **own** sequence counter. The adapter does not need
+to understand the payload.
+
+**KEY** values are AC's own motion commands:
+
+| Motion | Value |
+|---|---|
+| Forward | `0x45000005` |
+| Run forward | `0x44000007` |
+| Backward | `0x45000006` |
+| Turn right / left | `0x6500000D` / `0x6500000E` |
+| Sidestep right / left | `0x6500000F` / `0x65000010` |
+| Ready (stop forward) | `0x41000003` |
+
+## What stays the client's job
+
+- Login, character select and `LoginComplete`.
+- Walking to a target when the server asks for it.
+- Reporting its position to the server as usual.
+- **Releasing every key Rynth held** if the connection drops or the player teleports.
+
+## What each capability unlocks
+
+| Capability | Adds |
+|---|---|
+| none (required frames only) | Buffing, vitals, fighting and looting what is in reach, metas that don't move |
+| `move` | Routes, approaching, kiting |
+| `jump` | Routes with jumps |
+| `select` | Rynth and the player share a target |
+| `own_actions` | Safer play alongside the bot |
+
+## Planned, not designed
+
+- **Panels in game:** Rynth sends ImGui draw data, the client draws it and sends mouse
+  and keys back.
+- **World markers:** Rynth sends lines, the client draws them.
+
+## Open questions
+
+1. A Rynth started or restarted mid-session has missed earlier messages. Either the
+   player logs in again, or the adapter keeps messages since login and replays them.
+2. How do clients react to actions they didn't start, such as pending item moves?
+3. Work on Rynth's side:
+   - Split the headless plugin host from its own network session.
+   - About 34 plugin functions RynthAi calls are still empty there (first count),
+     including vendor, trade and world markers.
+   - RynthAi still reads retail memory directly for the fellowship and the game clock.
