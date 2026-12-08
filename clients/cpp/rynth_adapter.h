@@ -101,7 +101,7 @@ public:
         if (discovery.empty()) discovery = DefaultDiscoveryPath();
 
         std::ifstream file(discovery, std::ios::binary);
-        if (!file) return Fail("no Rynth is running (no " + discovery.string() + ")");
+        if (!file) return Fail("no Rynth is running (no adapter.json)");
         const std::string found((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         const int port = std::atoi(ValueAfter(found, "\"port\"").c_str());
         const std::vector<std::string> token = Strings(ValueAfter(found, "\"token\""), 1);
@@ -118,13 +118,16 @@ public:
         address.sin_family = AF_INET;
         address.sin_port = htons(static_cast<u_short>(port));
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (::connect(socket_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        u_long nonBlocking = 1;
+        ioctlsocket(socket_, FIONBIO, &nonBlocking);
+        // A port file left by a Rynth that was killed must not stall the game: Windows spends
+        // two seconds on a closed port, so wait only a quarter of one.
+        if (::connect(socket_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 &&
+            !(WSAGetLastError() == WSAEWOULDBLOCK && WaitForConnect(250))) {
             closesocket(socket_);
             socket_ = INVALID_SOCKET;
             return Fail("Rynth did not answer");
         }
-        u_long nonBlocking = 1;
-        ioctlsocket(socket_, FIONBIO, &nonBlocking);
         BOOL noDelay = TRUE;
         setsockopt(socket_, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
 
@@ -135,6 +138,12 @@ public:
         hello += "]}";
         Send(frames::Hello, hello.data(), hello.size());
         return Connected();
+    }
+
+    /// Ends the connection (your game session is over) and releases what Rynth was holding.
+    void Disconnect() {
+        Close("disconnected by the client");
+        ReleaseKeys();
     }
 
     bool Connected() const { return socket_ != INVALID_SOCKET; }
@@ -232,6 +241,16 @@ private:
     bool Fail(const std::string& why) {
         error_ = why;
         return false;
+    }
+
+    bool WaitForConnect(long milliseconds) const {
+        fd_set writable, failed;
+        FD_ZERO(&writable);
+        FD_ZERO(&failed);
+        FD_SET(socket_, &writable);
+        FD_SET(socket_, &failed);
+        timeval wait = {0, milliseconds * 1000};
+        return ::select(0, nullptr, &writable, &failed, &wait) > 0 && FD_ISSET(socket_, &writable) != 0;
     }
 
     void Close(const char* why) {

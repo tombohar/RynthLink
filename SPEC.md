@@ -23,7 +23,8 @@ One connection per game session. Several clients on one PC means one connection 
 - Connect before the character enters the world. Connected later, Rynth has missed the
   login and asks the player to log out and in again.
 - Never forward the login request or anything else that holds the password.
-- No Rynth running is normal: the client carries on without it.
+- No Rynth running is normal: the client carries on without it. A Rynth that was killed
+  leaves its port file behind, so don't let the game wait on a connect that isn't answered.
 
 ## Client to Rynth
 
@@ -73,6 +74,9 @@ One connection per game session. Several clients on one PC means one connection 
 | `0xA0` | SELECT | `u32 objectId` | `select` |
 
 Ignore a type you don't know.
+
+**JUMP:** `vx vy vz` are in the character's own frame, as in the server's Jump action:
+x to its right, y ahead, z up. Hand `extent` and the direction to your own jump code.
 
 **SEND_ACTION:** the client wraps it as game message `0xF7B1` (`u32 sequence`,
 `u32 actionType`, payload) with its **own** sequence counter. The adapter does not need

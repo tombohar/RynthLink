@@ -243,7 +243,11 @@ public sealed class AdapterClient : IDisposable
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try
         {
-            socket.Connect(IPAddress.Loopback, port);
+            // A port file left by a Rynth that was killed must not stall the game: Windows spends
+            // two seconds on a closed port, so wait only a quarter of one.
+            IAsyncResult pending = socket.BeginConnect(IPAddress.Loopback, port, null, null);
+            if (!pending.AsyncWaitHandle.WaitOne(250)) throw new SocketException((int)SocketError.TimedOut);
+            socket.EndConnect(pending);
         }
         catch
         {

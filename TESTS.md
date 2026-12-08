@@ -13,7 +13,7 @@ RynthCore `tools/AdapterTests`.
 | 1 | Start the client with no Rynth running | The client behaves as it did before |
 | 2 | Start Rynth, then log in | Rynth's vitals, spells, inventory and nearby objects match the client |
 | 3 | Walk around by hand | Rynth's position follows |
-| 4 | Type a `/ra` command | A reply appears in chat and nothing is said aloud |
+| 4 | Type `/ra help` | The whole list appears in chat and nothing is said aloud |
 | 5 | Run a self-buff cycle | Every buff lands |
 | 6 | Swap between weapon and wand | Both directions work |
 | 7 | Fight a monster | It dies |

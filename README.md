@@ -2,8 +2,9 @@
 
 **Goal:** a client maker adds a small adapter and gets RynthAi, instead of writing a bot.
 
-**Status (2026-12-08):** first version built and tested offline. It has not yet run against a live
-server, or inside anyone else's client. See [Proven and not proven](#proven-and-not-proven).
+**Status (2026-12-08):** first version built and tested offline, including inside AC:Unreal, a
+client someone else wrote. It has not yet run against a live server. See
+[Proven and not proven](#proven-and-not-proven).
 
 ## How can one Rynth work with clients built so differently?
 
@@ -113,6 +114,9 @@ Proven offline, with a recorded ACE session standing in for the server:
   identify, combat mode and item actions. It then waits for the server to answer, which a
   recording can't.
 - The C++ header (x64 and x86) and the C# file both connect to the real program.
+- Inside AC:Unreal (a few marked hooks and a plugin): unedited RynthAi enters the world with the
+  character, prints its replies in the game's chat, turns the character and reads the heading
+  back, and jumps and walks the way it faces.
 
 Proven earlier, without an adapter (RynthCore `docs/HEADLESS.md`, 2026-10-28): unedited
 RynthAi buffed, fought and looted on the headless host against a local ACE server.
@@ -125,9 +129,8 @@ Not proven:
 
 ## Next
 
-1. A live run with RynthCore's headless client playing the part of a third-party client.
-2. AC:Unreal buffing, fighting and looting with unedited RynthAi.
-3. A second, very different client, to find what the first one let us wrongly assume.
+1. AC:Unreal buffing, fighting and looting with unedited RynthAi on a live server.
+2. A second, very different client, to find what the first one let us wrongly assume.
 
 ## Files
 
