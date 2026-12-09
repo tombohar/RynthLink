@@ -134,6 +134,9 @@ Proven offline, with a recorded ACE session standing in for the server:
   it is Rynth's (the game doesn't get the click), unchanged pictures aren't resent, hiding it
   stops the stream, and a client that didn't ask for `ui` gets nothing. A software drawing of
   the same frames is in RynthCore's `tools/AdapterTests`.
+- Rynth's dashboard: the adapter reads RynthAi's window list, hosts the dashboard and a bar of
+  buttons itself, and draws them into the same frames. Offline the dashboard is painted, opens
+  by itself and closes through the plugin's own open/close call. Live use is not yet confirmed.
 
 Proven live (2026-12-09, AC:Unreal on a private ACE server): the character logged in, `/ra` commands
 answered in the game's chat, and Rynth cast a buff (Blackmoor's Favor) over the socket.
@@ -147,8 +150,7 @@ Not proven:
 - That a client someone else wrote copes with actions it didn't start. This is the real bet.
 - Rynth's windows in a live game: clicking, typing and dragging by hand. Offline, only the
   picture and the pointer capture are checked. The player's mouse and keys have not been tried.
-- What panels don't show: the engine's own faces (dashboard, meta and loot editors, chat),
-  and plugin icons. Window positions are not remembered between runs of `rynth-adapter`.
+- What panels don't show: the engine's own faces (meta and loot editors, chat), and plugin icons. Window positions are not remembered between runs of `rynth-adapter`.
 
 ## Next
 

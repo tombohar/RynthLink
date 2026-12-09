@@ -40,9 +40,11 @@ RynthCore `tools/AdapterTests`.
 | 19 | Click the game outside every Rynth window | The game gets the click |
 | 20 | Turn panels off | The window goes and the game has all input again |
 | 21 | Resize the game window with panels on | The panels follow without stretching |
+| 22 | Turn panels on with RynthAi loaded, change nothing else | The Rynth bar and the dashboard appear, its icons and numbers drawn |
+| 23 | Click a button on the bar, then the dashboard's close button | The window opens and closes, and stays closed |
 
 ## With `own_actions`
 
 | # | Do | Pass when |
 |---|---|---|
-| 22 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |
+| 24 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |

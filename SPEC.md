@@ -139,11 +139,13 @@ frame that uses it. Draw with bilinear filtering, clamped, and alpha blending
   at most about 30 times a second.
 
 Toggle it from the client however it likes (the AC:Unreal adapter uses `/rui`). Rynth's own
-windows are opened with Rynth's own commands, for example `/ra remote show`.
+windows are opened with Rynth's own commands, for example `/ra remote show`, and from a
+small bar of buttons Rynth draws itself. A plugin's dashboard-style windows (RynthAi's
+dashboard) are listed in its manifest and hosted by Rynth, so they need nothing more from the
+client: they are more triangles in the same frames.
 
-Not there yet: the engine's own faces (dashboard, meta and loot editors, chat) are not
-plugin code and do not appear, and plugin icons are not sent (they need textures from the
-game's dat files).
+Not there yet: the engine's own faces (meta and loot editors, chat) are not plugin code and
+do not appear, and plugin icons are not sent (they need textures from the game's dat files).
 
 ## What stays the client's job
 
