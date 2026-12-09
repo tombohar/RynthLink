@@ -1,13 +1,13 @@
 // ============================================================================
-//  rynth_adapter.h - connect a client to Rynth. One header, C++17, Windows,
+//  rynth_link.h - connect a client to Rynth. One header, C++17, Windows,
 //  nothing but Winsock. The protocol is in ../../SPEC.md.
 //
 //    class MyClient : public rynth::Client { ... };   // what Rynth asks of you
 //    MyClient me;
-//    rynth::Adapter adapter(me);
-//    adapter.Connect("My Client", accountName, datFolder, {"move", "jump", "select"});
-//    ...call adapter.ServerMessage / Pose / ServerTime / TryCommand as things happen,
-//    ...and adapter.Poll() once a frame. All on the thread that owns your session.
+//    rynth::Link link(me);
+//    link.Connect("My Client", accountName, datFolder, {"move", "jump", "select"});
+//    ...call link.ServerMessage / Pose / ServerTime / TryCommand as things happen,
+//    ...and link.Poll() once a frame. All on the thread that owns your session.
 //
 //  Strings are UTF-8. Include this before <windows.h>, or define
 //  WIN32_LEAN_AND_MEAN first, or the old winsock.h gets in the way.
@@ -108,21 +108,21 @@ constexpr uint8_t HelloAck = 0x81, SendAction = 0x82, Print = 0x83, Key = 0x90, 
 constexpr uint8_t InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
 }  // namespace frames
 
-class Adapter {
+class Link {
 public:
-    explicit Adapter(Client& client) : client_(client) {}
-    ~Adapter() {
+    explicit Link(Client& client) : client_(client) {}
+    ~Link() {
         Close("done");
         if (started_) WSACleanup();
     }
-    Adapter(const Adapter&) = delete;
-    Adapter& operator=(const Adapter&) = delete;
+    Link(const Link&) = delete;
+    Link& operator=(const Link&) = delete;
 
-    /// %LOCALAPPDATA%\RynthCore\adapter.json, where a running Rynth writes its port and token.
+    /// %LOCALAPPDATA%\RynthCore\link.json, where a running Rynth writes its port and token.
     static std::filesystem::path DefaultDiscoveryPath() {
         wchar_t base[MAX_PATH * 2] = {};
         GetEnvironmentVariableW(L"LOCALAPPDATA", base, static_cast<DWORD>(std::size(base)));
-        return std::filesystem::path(base) / L"RynthCore" / L"adapter.json";
+        return std::filesystem::path(base) / L"RynthCore" / L"link.json";
     }
 
     /// Connects and says hello. False (see Error()) when there is no Rynth to connect to.
@@ -139,7 +139,7 @@ public:
         if (discovery.empty()) discovery = DefaultDiscoveryPath();
 
         std::ifstream file(discovery, std::ios::binary);
-        if (!file) return Fail("no Rynth is running (no adapter.json)");
+        if (!file) return Fail("no Rynth is running (no link.json)");
         const std::string found((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         const int port = std::atoi(ValueAfter(found, "\"port\"").c_str());
         const std::vector<std::string> token = Strings(ValueAfter(found, "\"token\""), 1);

@@ -1,11 +1,11 @@
 // ============================================================================
-//  RynthAdapterClient.cs - the Rynth adapter protocol, and the client side of it.
+//  RynthLinkClient.cs - the RynthLink protocol, and the client side of it.
 //
 //  This one file needs nothing but .NET, so a C# client can copy it as it is.
 //  Implement IRynthClient, connect before the character enters the world, call
-//  the methods on AdapterClient as things happen and Poll() once a frame, all on
+//  the methods on LinkClient as things happen and Poll() once a frame, all on
 //  the thread that owns your session. Rynth's server side uses Frames and
-//  AdapterLink from here too, so the two cannot drift apart.
+//  LinkChannel from here too, so the two cannot drift apart.
 // ============================================================================
 
 #nullable enable
@@ -19,7 +19,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
-namespace RynthAdapter;
+namespace RynthLink;
 
 /// <summary>Frame types. A frame is u32 length (type + body), u8 type, body; little-endian.</summary>
 public static class Frames
@@ -43,11 +43,11 @@ public static class Frames
 
     /// <summary>Where a running Rynth writes its port and token.</summary>
     public static string DefaultDiscoveryPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RynthCore", "adapter.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RynthCore", "link.json");
 }
 
 /// <summary>One framed, non-blocking TCP connection.</summary>
-public sealed class AdapterLink : IDisposable
+public sealed class LinkChannel : IDisposable
 {
     private const int MaxBacklog = 32 * 1024 * 1024;
 
@@ -57,7 +57,7 @@ public sealed class AdapterLink : IDisposable
     private byte[] _out = new byte[16 * 1024];
     private int _outStart, _outEnd;
 
-    public AdapterLink(Socket socket)
+    public LinkChannel(Socket socket)
     {
         _socket = socket;
         socket.NoDelay = true;
@@ -251,15 +251,15 @@ public interface IRynthClient
 }
 
 /// <summary>A client's connection to Rynth.</summary>
-public sealed class AdapterClient : IDisposable
+public sealed class LinkClient : IDisposable
 {
-    private readonly AdapterLink _link;
+    private readonly LinkChannel _link;
     private readonly IRynthClient _client;
     private readonly HashSet<uint> _held = new();
     private readonly MemoryStream _input = new();
     private bool _autoRun;
 
-    private AdapterClient(AdapterLink link, IRynthClient client)
+    private LinkClient(LinkChannel link, IRynthClient client)
     {
         _link = link;
         _client = client;
@@ -278,7 +278,7 @@ public sealed class AdapterClient : IDisposable
     /// Connects to the Rynth that wrote <paramref name="discoveryPath"/> (null = the usual place)
     /// and says hello. Throws if there is none.
     /// </summary>
-    public static AdapterClient Connect(IRynthClient client, string clientName, string account, string datFolder,
+    public static LinkClient Connect(IRynthClient client, string clientName, string account, string datFolder,
         IEnumerable<string> capabilities, string? discoveryPath = null)
     {
         using JsonDocument found = JsonDocument.Parse(File.ReadAllText(discoveryPath ?? Frames.DefaultDiscoveryPath));
@@ -299,7 +299,7 @@ public sealed class AdapterClient : IDisposable
             socket.Dispose();
             throw;
         }
-        var connection = new AdapterClient(new AdapterLink(socket), client);
+        var connection = new LinkClient(new LinkChannel(socket), client);
 
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer))

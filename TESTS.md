@@ -1,10 +1,10 @@
-# Adapter checklist
+# RynthLink checklist
 
-Run against a local ACE server, in order. A client maker fixes failures in their adapter
+Run against a local ACE server, in order. A client maker fixes failures in their link client
 or client; Rynth stays one version for everyone.
 
 Rynth's own side (token, framing, world model, a client with no `move`) is covered by
-RynthCore `tools/AdapterTests`.
+the tests that ship with Rynth.
 
 ## Required
 

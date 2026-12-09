@@ -1,6 +1,6 @@
 // ============================================================================
 //  A stand-in client: what goes where in a real one, runnable against a real
-//  rynth-adapter without a game.
+//  rynth-link without a game.
 //
 //    cl /nologo /std:c++17 /EHsc /W4 example.cpp
 //    example.exe [port-file] [server-messages.hex]
@@ -9,7 +9,7 @@
 //  back as the server. Without it the example sends the few messages that put a
 //  character "in the world", then types some commands and prints what Rynth asks.
 // ============================================================================
-#include "rynth_adapter.h"
+#include "rynth_link.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -51,9 +51,9 @@ std::vector<std::vector<uint8_t>> Load(const char* path) {
     return messages;
 }
 
-void Run(rynth::Adapter& adapter, int milliseconds) {
-    for (int i = 0; i < milliseconds / 15 && adapter.Connected(); i++) {
-        adapter.Poll();   // once a frame
+void Run(rynth::Link& link, int milliseconds) {
+    for (int i = 0; i < milliseconds / 15 && link.Connected(); i++) {
+        link.Poll();   // once a frame
         Sleep(15);
     }
 }
@@ -62,15 +62,15 @@ void Run(rynth::Adapter& adapter, int milliseconds) {
 
 int main(int argc, char** argv) {
     Example client;
-    rynth::Adapter adapter(client);
+    rynth::Link link(client);
     const std::filesystem::path portFile = argc > 1 ? argv[1] : "";
-    if (!adapter.Connect("example", "someaccount", "C:\\Turbine\\Asheron's Call", {"move", "jump", "select"}, portFile)) {
-        std::cerr << adapter.Error() << "\n";
+    if (!link.Connect("example", "someaccount", "C:\\Turbine\\Asheron's Call", {"move", "jump", "select"}, portFile)) {
+        std::cerr << link.Error() << "\n";
         return 1;
     }
-    Run(adapter, 500);
-    if (!adapter.Ready()) {
-        std::cerr << "not accepted: " << adapter.Error() << "\n";
+    Run(link, 500);
+    if (!link.Ready()) {
+        std::cerr << "not accepted: " << link.Error() << "\n";
         return 1;
     }
     std::printf("connected\n");
@@ -80,25 +80,25 @@ int main(int argc, char** argv) {
         Words({0xF746, 0x50000001}),   // PlayerCreate
     };
     for (const std::vector<uint8_t>& m : messages) {
-        adapter.ServerMessage(m.data(), m.size());
-        adapter.Poll();
+        link.ServerMessage(m.data(), m.size());
+        link.Poll();
     }
-    adapter.ServerTime(1000.0);
-    adapter.Pose(0xA9B40019, 84.0f, 99.0f, 94.0f, 1.0f, 0.0f, 0.0f, 0.0f, true);
-    Run(adapter, 1500);
+    link.ServerTime(1000.0);
+    link.Pose(0xA9B40019, 84.0f, 99.0f, 94.0f, 1.0f, 0.0f, 0.0f, 0.0f, true);
+    Run(link, 1500);
 
     // Real client: call TryCommand from your chat box.
     for (const char* line : {"/ra ping", "/ra use 7A000001", "/ra walk", "/ra face 90", "/ra jump", "/ra stop",
                              "/ra select 7A000001", "hello everyone"}) {
-        const bool taken = adapter.TryCommand(line);
+        const bool taken = link.TryCommand(line);
         std::printf("> %s%s\n", line, taken ? "" : "   (not Rynth's: would go to the server)");
-        Run(adapter, 300);
+        Run(link, 300);
     }
 
-    adapter.Selection(0x50000001);
-    adapter.OwnAction(0x0036, "\x01\x00\x00\x7A", 4);
-    Run(adapter, 300);
-    adapter.TryCommand("/ra selected");
-    Run(adapter, 500);
-    return adapter.Connected() ? 0 : 1;
+    link.Selection(0x50000001);
+    link.OwnAction(0x0036, "\x01\x00\x00\x7A", 4);
+    Run(link, 300);
+    link.TryCommand("/ra selected");
+    Run(link, 500);
+    return link.Connected() ? 0 : 1;
 }

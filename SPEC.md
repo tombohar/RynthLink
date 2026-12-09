@@ -1,6 +1,6 @@
-# Adapter protocol, version 1 (draft 0.4)
+# RynthLink protocol, version 1 (draft 0.4)
 
-Implemented by `rynth-adapter` and the files in `clients/`. Type numbers and layouts may
+Implemented by `rynth-link` (Rynth's side) and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
 
 Draft 0.4 adds three things, marked **Proposed 0.4**: late attach with replay, action
@@ -11,15 +11,15 @@ them works as in 0.3.
 ## Roles
 
 - **Client:** the game. It owns the server connection, login, movement and drawing.
-- **Adapter:** code in the client that speaks this protocol.
+- **Link client:** code in the client that speaks this protocol.
 - **Rynth:** a separate program that owns the bot and its own picture of the world.
 
 One connection per game session. Several clients on one PC means one connection each.
 
 ## Connection
 
-- TCP on `127.0.0.1` only. Rynth listens, the adapter connects.
-- Rynth writes `{"port":N,"token":"..."}` to `%LOCALAPPDATA%\RynthCore\adapter.json` and
+- TCP on `127.0.0.1` only. Rynth listens, the link client connects.
+- Rynth writes `{"port":N,"token":"..."}` to `%LOCALAPPDATA%\RynthCore\link.json` and
   removes it when it stops.
 - A frame is `u32 length`, `u8 type`, body. Length counts the type and body.
   Integers and floats are little-endian. Largest frame: 16 MiB.
@@ -97,7 +97,7 @@ Ignore a type you don't know.
 x to its right, y ahead, z up. Hand `extent` and the direction to your own jump code.
 
 **SEND_ACTION:** the client wraps it as game message `0xF7B1` (`u32 sequence`,
-`u32 actionType`, payload) with its **own** sequence counter. The adapter does not need
+`u32 actionType`, payload) with its **own** sequence counter. The link client does not need
 to understand the payload.
 
 **KEY** values are AC's own motion commands:
@@ -113,7 +113,7 @@ to understand the payload.
 
 ## Panels (capability `ui`)
 
-Rynth's plugins draw their windows with ImGui. The adapter runs that ImGui itself and sends
+Rynth's plugins draw their windows with ImGui. Rynth runs that ImGui itself and sends
 the result, so a client needs no ImGui and no plugin code: it draws triangles and sends
 the player's input back. Nothing is sent until the client says the panels are visible.
 
@@ -152,7 +152,7 @@ frame that uses it. Draw with bilinear filtering, clamped, and alpha blending
 - A frame equal to the last one is not sent: keep drawing the previous one. Frames come
   at most about 30 times a second.
 
-Toggle it from the client however it likes (the AC:Unreal adapter uses `/rui`). Rynth's own
+Toggle it from the client however it likes (the AC:Unreal client uses `/rui`). Rynth's own
 windows are opened with Rynth's own commands, for example `/ra remote show`, and from a
 small bar of buttons Rynth draws itself. A plugin's dashboard-style windows (RynthAi's
 dashboard) are listed in its manifest and hosted by Rynth, so they need nothing more from the
