@@ -24,6 +24,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -70,6 +71,14 @@ struct UiFrameData {
     std::vector<UiDrawList> lists;
 };
 
+/// What became of an action Rynth asked you to send (ACTION_RESULT's status).
+enum class ActionStatus : uint8_t {
+    Accepted = 0,      // it was sent to the server
+    Busy = 1,          // you won't start it now
+    Refused = 2,       // it can't be done: no such item, out of range and the like
+    FailedToSend = 3,  // you tried and couldn't send it
+};
+
 /// What a client does when Rynth asks. Movement is only asked for if you offered
 /// "move" (and "jump"), selection only with "select".
 class Client {
@@ -78,6 +87,14 @@ public:
 
     /// Send as a game action (0xF7B1) with YOUR next sequence number.
     virtual void SendAction(uint32_t actionType, const uint8_t* payload, size_t length) = 0;
+    /// Only with the "action_results" capability: like SendAction, but say what became of it. Set `code` to an
+    /// AC error code if one fits, otherwise 0. The default sends it and reports it accepted; override it to
+    /// turn the action into your own operation and report a refusal.
+    virtual ActionStatus SendActionTracked(uint32_t actionType, const uint8_t* payload, size_t length, uint32_t& code) {
+        SendAction(actionType, payload, length);
+        code = 0;
+        return ActionStatus::Accepted;
+    }
     /// Show a line in the chat window (not sent to the server).
     virtual void Print(uint32_t chatType, const std::string& text) = 0;
 
@@ -102,9 +119,11 @@ namespace frames {
 constexpr int Protocol = 1;
 constexpr uint32_t MaxLength = 16u * 1024 * 1024;
 constexpr uint8_t Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
-                  OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09;
-constexpr uint8_t HelloAck = 0x81, SendAction = 0x82, Print = 0x83, Key = 0x90, AutoRun = 0x91, Stop = 0x92,
-                  Face = 0x93, Jump = 0x94, Select = 0xA0, UiTexture = 0xB0, UiFrame = 0xB1;
+                  OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09,
+                  ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C;
+constexpr uint8_t HelloAck = 0x81, SendAction = 0x82, Print = 0x83, SendActionTracked = 0x84,
+                  Key = 0x90, AutoRun = 0x91, Stop = 0x92, Face = 0x93, Jump = 0x94, Select = 0xA0,
+                  UiTexture = 0xB0, UiFrame = 0xB1;
 constexpr uint8_t InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
 }  // namespace frames
 
@@ -131,6 +150,9 @@ public:
                  const std::vector<std::string>& capabilities, std::filesystem::path discovery = {}) {
         Close("reconnecting");
         ready_ = false;
+        replaying_ = false;
+        capabilities_.assign(capabilities.begin(), capabilities.end());
+        features_.clear();
         prefixes_.clear();
         in_.clear();
         out_.clear();
@@ -189,6 +211,11 @@ public:
     bool Ready() const { return ready_; }
     const std::string& Error() const { return error_; }
 
+    /// What this Rynth can do beyond the basics (HELLO_ACK's "features"); nothing until Ready().
+    bool HasFeature(const std::string& name) const { return Has(features_, name); }
+    /// True when you offered "replay" and this Rynth accepts replays: see ReplayBegin().
+    bool CanReplay() const { return ready_ && Has(capabilities_, "replay") && Has(features_, "replay"); }
+
     // ── client to Rynth ──────────────────────────────────────────────────────
 
     /// A whole server game message, opcode first, copied BEFORE you handle it.
@@ -230,6 +257,26 @@ public:
 
     /// The player selected something.
     void Selection(uint32_t objectId) { Send(frames::Selection, &objectId, 4); }
+
+    // ── late attach (capability "replay") ────────────────────────────────────
+
+    /// Starts a replay: the history you kept follows as ordinary ServerMessage (and Pose, ServerTime) calls, in
+    /// order, then ReplayEnd(). Between the two Rynth builds its world without telling its plugins; at the end it
+    /// treats the character as just logged in. Sends nothing and returns false unless CanReplay(): wait for
+    /// Ready() before asking.
+    bool ReplayBegin() {
+        if (!CanReplay() || replaying_) return false;
+        replaying_ = true;
+        Send(frames::ReplayBegin, nullptr, 0);
+        return true;
+    }
+
+    /// Ends a replay: live traffic follows. Does nothing if none was begun.
+    void ReplayEnd() {
+        if (!replaying_) return;
+        replaying_ = false;
+        Send(frames::ReplayEnd, nullptr, 0);
+    }
 
     // ── panels (capability "ui") ─────────────────────────────────────────────
 
@@ -320,9 +367,9 @@ public:
 private:
     Client& client_;
     SOCKET socket_ = INVALID_SOCKET;
-    bool started_ = false, ready_ = false, autoRun_ = false;
+    bool started_ = false, ready_ = false, autoRun_ = false, replaying_ = false;
     std::set<uint32_t> held_;
-    std::vector<std::string> prefixes_;
+    std::vector<std::string> prefixes_, capabilities_, features_;
     std::vector<uint8_t> in_, out_, input_;
     std::string error_;
 
@@ -331,6 +378,10 @@ private:
     bool Fail(const std::string& why) {
         error_ = why;
         return false;
+    }
+
+    static bool Has(const std::vector<std::string>& list, const std::string& name) {
+        return std::find(list.begin(), list.end(), name) != list.end();
     }
 
     bool WaitForConnect(long milliseconds) const {
@@ -474,11 +525,24 @@ private:
             case frames::HelloAck: {
                 const std::string json(reinterpret_cast<const char*>(b), n);
                 prefixes_ = Strings(ValueAfter(json, "\"commandPrefixes\""), 64);
+                // "features" is optional: a Rynth from before 0.4 doesn't send it.
+                features_ = Strings(ValueAfter(json, "\"features\""), 32);
                 ready_ = true;
                 break;
             }
             case frames::SendAction:
                 if (n >= 4) client_.SendAction(U32(b), b + 4, n - 4);
+                break;
+            case frames::SendActionTracked:
+                if (n >= 8) {
+                    uint32_t code = 0;
+                    const ActionStatus status = client_.SendActionTracked(U32(b + 4), b + 8, n - 8, code);
+                    uint8_t result[9];
+                    std::memcpy(result, b, 4);   // the id, as Rynth numbered it
+                    result[4] = static_cast<uint8_t>(status);
+                    std::memcpy(result + 5, &code, 4);
+                    Send(frames::ActionResult, result, sizeof(result));
+                }
                 break;
             case frames::Print:
                 if (n >= 4) client_.Print(U32(b), std::string(reinterpret_cast<const char*>(b + 4), n - 4));

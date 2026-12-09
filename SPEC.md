@@ -4,9 +4,10 @@ Implemented by `rynth-link` (Rynth's side) and the files in `clients/`. Type num
 still change after the first real client.
 
 Draft 0.4 adds three things, marked **Proposed 0.4**: late attach with replay, action
-results, and a written session lifecycle. None of the first two is implemented yet. Both are
-optional and gated by a capability, so the protocol number stays 1 and a client that ignores
-them works as in 0.3.
+results, and a written session lifecycle. Rynth's side of the first two is built and tested
+offline (`rynth-link`, and the client files in `clients/`); no client has used them against a
+live server yet. Both are optional and gated by a capability, so the protocol number stays 1
+and a client that ignores them works as in 0.3.
 
 ## Roles
 
@@ -202,8 +203,12 @@ Lets the client say "I didn't start that", which Rynth otherwise can't see.
   send.
 - **code:** an AC error code if one fits, otherwise 0.
 - The server's own answer (use done, error) still arrives as a `SERVER_MESSAGE`. A result is
-  only the client's own outcome. Rynth treats busy, refused and failed as a failed call and
-  reports the code as the last error.
+  only the client's own outcome.
+- A plugin's call returns as soon as the action is handed over, so a busy, refused or failed
+  result reaches Rynth a moment later. Rynth then takes back the busy count it added for a use
+  or a cast, since no use-done will come for it, and records the code as the last error, as if
+  the server had sent it. A busy with code 0 is recorded as AC's "You're too busy"
+  (`0x001D`), so a plugin that retries on that error retries here.
 - A client may skip results for actions it doesn't track. Rynth never waits for one.
 - The client may turn the action type and payload into its own typed operations. The payload
   layout is the server's.

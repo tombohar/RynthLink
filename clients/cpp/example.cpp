@@ -23,6 +23,19 @@ struct Example : rynth::Client {
         // Real client: build 0xF7B1, your sequence, type, payload, and send it to the server.
         std::printf("send action 0x%04X (%zu bytes) as number %u\n", type, length, ++sequence);
     }
+    // Only asked for with the "action_results" capability. Turn the action into your own operation, and if you
+    // can't start it say so: Rynth then gives up on it instead of waiting for a server answer that never comes.
+    rynth::ActionStatus SendActionTracked(uint32_t type, const uint8_t* payload, size_t length, uint32_t& code) override {
+        code = 0;   // an AC error code if one fits
+        if (busyOnce) {
+            busyOnce = false;
+            std::printf("action 0x%04X: busy, not sent\n", type);
+            return rynth::ActionStatus::Busy;
+        }
+        SendAction(type, payload, length);
+        return rynth::ActionStatus::Accepted;
+    }
+    bool busyOnce = true;   // this example is "busy" for the first action Rynth asks for
     void Print(uint32_t, const std::string& text) override { std::printf("chat: %s\n", text.c_str()); }
     void Key(uint32_t motion, bool down, bool run) override { std::printf("key 0x%08X %s%s\n", motion, down ? "down" : "up", run ? " (run)" : ""); }
     void AutoRun(bool on) override { std::printf("autorun %s\n", on ? "on" : "off"); }
@@ -64,7 +77,7 @@ int main(int argc, char** argv) {
     Example client;
     rynth::Link link(client);
     const std::filesystem::path portFile = argc > 1 ? argv[1] : "";
-    if (!link.Connect("example", "someaccount", "C:\\Turbine\\Asheron's Call", {"move", "jump", "select"}, portFile)) {
+    if (!link.Connect("example", "someaccount", "C:\\Turbine\\Asheron's Call", {"move", "jump", "select", "replay", "action_results"}, portFile)) {
         std::cerr << link.Error() << "\n";
         return 1;
     }
@@ -79,10 +92,16 @@ int main(int argc, char** argv) {
     std::vector<std::vector<uint8_t>> messages = argc > 2 ? Load(argv[2]) : std::vector<std::vector<uint8_t>>{
         Words({0xF746, 0x50000001}),   // PlayerCreate
     };
+    // Real client: if Rynth was started after the character logged in, send the history you kept between the
+    // two markers (only when CanReplay() says this Rynth takes it) and Rynth rebuilds its world without a relog.
+    // Here the messages are the "history" either way.
+    const bool replay = link.ReplayBegin();
+    std::printf("replay: %s, action results: %s\n", replay ? "yes" : "no", link.HasFeature("action_results") ? "yes" : "no");
     for (const std::vector<uint8_t>& m : messages) {
         link.ServerMessage(m.data(), m.size());
         link.Poll();
     }
+    link.ReplayEnd();
     link.ServerTime(1000.0);
     link.Pose(0xA9B40019, 84.0f, 99.0f, 94.0f, 1.0f, 0.0f, 0.0f, 0.0f, true);
     Run(link, 1500);

@@ -43,7 +43,7 @@ the tests that ship with Rynth.
 | 22 | Turn panels on with RynthAi loaded, change nothing else | The Rynth bar and the dashboard appear, its icons and numbers drawn |
 | 23 | Click a button on the bar, then the dashboard's close button | The window opens and closes, and stays closed |
 
-## With `replay` (proposed 0.4, not implemented yet)
+## With `replay` (proposed 0.4; Rynth's side is built, no client has tried it live)
 
 | # | Do | Pass when |
 |---|---|---|
@@ -51,7 +51,7 @@ the tests that ship with Rynth.
 | 25 | Same, then use an item | The use works as if Rynth had been there from login |
 | 26 | Start Rynth late with a client that doesn't offer `replay` | Rynth asks for a relog, as in 0.3 |
 
-## With `action_results` (proposed 0.4, not implemented yet)
+## With `action_results` (proposed 0.4; Rynth's side is built, no client has tried it live)
 
 | # | Do | Pass when |
 |---|---|---|

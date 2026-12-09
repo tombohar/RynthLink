@@ -159,8 +159,8 @@ Not proven:
 
 1. AC:Unreal buffing, fighting and looting with unedited RynthAi on a live server.
 2. A second, very different client, to find what the first one let us wrongly assume.
-3. The 0.4 additions in SPEC.md (replay for late attach, action results) built and tried with
-   that second client.
+3. The 0.4 additions in SPEC.md (replay for late attach, action results): Rynth's side and the
+   client files are built and tested offline; they still need a client that really uses them.
 
 ## Files
 

@@ -29,11 +29,16 @@ public static class Frames
 
     // client to Rynth
     public const byte Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
-        OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09;
+        OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09,
+        ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C;
 
     // Rynth to client
-    public const byte HelloAck = 0x81, SendAction = 0x82, Print = 0x83, Key = 0x90, AutoRun = 0x91, Stop = 0x92,
-        Face = 0x93, Jump = 0x94, Select = 0xA0, UiTexture = 0xB0, UiFrame = 0xB1;
+    public const byte HelloAck = 0x81, SendAction = 0x82, Print = 0x83, SendActionTracked = 0x84,
+        Key = 0x90, AutoRun = 0x91, Stop = 0x92, Face = 0x93, Jump = 0x94, Select = 0xA0,
+        UiTexture = 0xB0, UiFrame = 0xB1;
+
+    /// <summary>Optional things Rynth can do, listed in HELLO_ACK's "features".</summary>
+    public const string FeatureReplay = "replay", FeatureActionResults = "action_results";
 
     /// <summary>UI_INPUT event kinds.</summary>
     public const byte InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
@@ -214,6 +219,19 @@ public sealed class UiFrameData
     public List<UiDrawList> Lists = new();
 }
 
+/// <summary>What became of an action Rynth asked the client to send (ACTION_RESULT's status).</summary>
+public enum ActionStatus : byte
+{
+    /// <summary>It was sent to the server.</summary>
+    Accepted = 0,
+    /// <summary>The client won't start it now.</summary>
+    Busy = 1,
+    /// <summary>It can't be done: no such item, out of range and the like.</summary>
+    Refused = 2,
+    /// <summary>The client tried and couldn't send it.</summary>
+    FailedToSend = 3,
+}
+
 /// <summary>
 /// What a client does when Rynth asks. Movement is only asked for if the client offered
 /// "move" (and "jump"), selection only with "select".
@@ -222,6 +240,19 @@ public interface IRynthClient
 {
     /// <summary>Send as a game action (0xF7B1) with the client's OWN sequence number.</summary>
     void SendAction(uint actionType, ReadOnlySpan<byte> payload);
+
+    /// <summary>
+    /// Only with the "action_results" capability: like <see cref="SendAction"/>, but say what became
+    /// of it. <paramref name="code"/> is an AC error code if one fits, otherwise 0. The default sends
+    /// it and reports it accepted; override it to turn the action into your own operation and
+    /// report a refusal.
+    /// </summary>
+    ActionStatus SendActionTracked(uint actionType, ReadOnlySpan<byte> payload, out uint code)
+    {
+        SendAction(actionType, payload);
+        code = 0;
+        return ActionStatus.Accepted;
+    }
 
     /// <summary>Show a line in the chat window (not sent to the server).</summary>
     void Print(uint chatType, string text);
@@ -257,7 +288,9 @@ public sealed class LinkClient : IDisposable
     private readonly IRynthClient _client;
     private readonly HashSet<uint> _held = new();
     private readonly MemoryStream _input = new();
-    private bool _autoRun;
+    private readonly HashSet<string> _capabilities = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _features = new(StringComparer.Ordinal);
+    private bool _autoRun, _replaying;
 
     private LinkClient(LinkChannel link, IRynthClient client)
     {
@@ -273,6 +306,12 @@ public sealed class LinkClient : IDisposable
 
     /// <summary>Chat lines starting with one of these are Rynth's.</summary>
     public IReadOnlyList<string> CommandPrefixes { get; private set; } = Array.Empty<string>();
+
+    /// <summary>What this Rynth can do beyond the basics (HELLO_ACK's "features"); empty until <see cref="Ready"/>.</summary>
+    public IReadOnlyCollection<string> Features => _features;
+
+    /// <summary>True when this client announced "replay" and this Rynth accepts replays: see <see cref="ReplayBegin"/>.</summary>
+    public bool CanReplay => Ready && _capabilities.Contains(Frames.FeatureReplay) && _features.Contains(Frames.FeatureReplay);
 
     /// <summary>
     /// Connects to the Rynth that wrote <paramref name="discoveryPath"/> (null = the usual place)
@@ -311,7 +350,11 @@ public sealed class LinkClient : IDisposable
             json.WriteString("account", account);
             json.WriteString("datDir", datFolder);
             json.WriteStartArray("capabilities");
-            foreach (string capability in capabilities) json.WriteStringValue(capability);
+            foreach (string capability in capabilities)
+            {
+                connection._capabilities.Add(capability);
+                json.WriteStringValue(capability);
+            }
             json.WriteEndArray();
             json.WriteEndObject();
         }
@@ -366,6 +409,31 @@ public sealed class LinkClient : IDisposable
     }
 
     public void Selection(uint objectId) => SendU32(Frames.Selection, objectId);
+
+    // ── late attach (capability "replay") ───────────────────────────────────
+
+    /// <summary>
+    /// Starts a replay: the history the client kept follows as ordinary <see cref="ServerMessage"/>
+    /// (and Pose and ServerTime) calls, in order, then <see cref="ReplayEnd"/>. Between the two Rynth
+    /// builds its world without telling its plugins; at the end it treats the character as just
+    /// logged in. Returns false, and sends nothing, unless <see cref="CanReplay"/>: wait for
+    /// <see cref="Ready"/> before asking.
+    /// </summary>
+    public bool ReplayBegin()
+    {
+        if (!CanReplay || _replaying) return false;
+        _replaying = true;
+        _link.Send(Frames.ReplayBegin, ReadOnlySpan<byte>.Empty);
+        return true;
+    }
+
+    /// <summary>Ends a replay: live traffic follows. Does nothing if none was begun.</summary>
+    public void ReplayEnd()
+    {
+        if (!_replaying) return;
+        _replaying = false;
+        _link.Send(Frames.ReplayEnd, ReadOnlySpan<byte>.Empty);
+    }
 
     private void SendU32(byte type, uint value)
     {
@@ -480,12 +548,27 @@ public sealed class LinkClient : IDisposable
                     foreach (JsonElement p in ack.RootElement.GetProperty("commandPrefixes").EnumerateArray())
                         prefixes.Add(p.GetString() ?? "");
                     CommandPrefixes = prefixes;
+                    // "features" is optional: a Rynth from before 0.4 doesn't send it.
+                    if (ack.RootElement.TryGetProperty("features", out JsonElement features) && features.ValueKind == JsonValueKind.Array)
+                        foreach (JsonElement f in features.EnumerateArray())
+                            if (f.GetString() is { Length: > 0 } feature) _features.Add(feature);
                     Ready = true;
                 }
                 break;
             case Frames.SendAction when b.Length >= 4:
                 _client.SendAction(BinaryPrimitives.ReadUInt32LittleEndian(b), b.Slice(4));
                 break;
+            case Frames.SendActionTracked when b.Length >= 8:
+            {
+                uint id = BinaryPrimitives.ReadUInt32LittleEndian(b);
+                ActionStatus status = _client.SendActionTracked(BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(4)), b.Slice(8), out uint code);
+                Span<byte> result = stackalloc byte[9];
+                BinaryPrimitives.WriteUInt32LittleEndian(result, id);
+                result[4] = (byte)status;
+                BinaryPrimitives.WriteUInt32LittleEndian(result.Slice(5), code);
+                _link.Send(Frames.ActionResult, result);
+                break;
+            }
             case Frames.Print when b.Length >= 4:
                 _client.Print(BinaryPrimitives.ReadUInt32LittleEndian(b), Encoding.UTF8.GetString(b.Slice(4)));
                 break;
