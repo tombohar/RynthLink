@@ -3,6 +3,10 @@
 **RynthLink** lets any Asheron's Call client run Rynth. A client maker adds a small piece of code, the
 link client, and gets RynthAi, instead of writing a bot.
 
+RynthLink is two things. This repository is the client maker's half: the protocol (SPEC.md), a
+checklist, and the link client files to copy. Rynth's half is **RynthHost**, a separate program in
+RynthCore that runs RynthAi and the other plugins for the client.
+
 **Status (draft 0.4, 2026-12-09):** the first version is built and tested offline, including inside
 AC:Unreal, a client someone else wrote, and has run once against a live ACE server (a buff). Rynth's own
 windows draw inside AC:Unreal too. The protocol can still change after a second client uses it.
@@ -19,7 +23,7 @@ server. A client that plays on an ACE server already receives the server's messa
 sends the player's actions in the server's format, whatever it is written in.
 
 ```
- their client                                  rynth-link (separate program)
+ their client                                  RynthHost (separate program)
  ┌───────────────────┐   server messages    ┌──────────────────────────┐
  │ drawing, physics, │   position, clock    │ its own picture of the   │
  │ input, login      │ ───────────────────▶ │ world, RynthAi           │
@@ -83,10 +87,11 @@ The `client.` calls are the part that differs between clients. Then work through
 
 ## Running Rynth
 
-`rynth-link` is Rynth's side. It is part of RynthCore and is not in a release yet.
+`rynth-host` is RynthHost, Rynth's side. It is built from the RynthCore sources and is not in a
+release yet.
 
 ```powershell
-rynth-link --plugin <folder>\RynthAi\RynthCore.Plugin.RynthAi.dll
+rynth-host --plugin <folder>\RynthAi\RynthCore.Plugin.RynthAi.dll
 ```
 
 Start it before logging the character in.
@@ -153,7 +158,7 @@ Not proven:
 - Rynth's windows in a live game: clicking, typing and dragging by hand. Offline, only the
   picture and the pointer capture are checked. The player's mouse and keys have not been tried.
 - What panels don't show: the engine's own faces (meta and loot editors, chat), and plugin
-  icons. Window positions are not remembered between runs of `rynth-link`.
+  icons. Window positions are not remembered between runs of RynthHost.
 
 ## Next
 

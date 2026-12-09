@@ -1,6 +1,6 @@
 // ============================================================================
 //  A stand-in client: what goes where in a real one, runnable against a real
-//  rynth-link without a game.
+//  rynth-host without a game.
 //
 //    cl /nologo /std:c++17 /EHsc /W4 example.cpp
 //    example.exe [port-file] [server-messages.hex]

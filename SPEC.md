@@ -1,11 +1,11 @@
 # RynthLink protocol, version 1 (draft 0.4)
 
-Implemented by `rynth-link` (Rynth's side) and the files in `clients/`. Type numbers and layouts may
+Implemented by `rynth-host` (RynthHost, Rynth's side) and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
 
 Draft 0.4 adds three things, marked **Proposed 0.4**: late attach with replay, action
 results, and a written session lifecycle. Rynth's side of the first two is built and tested
-offline (`rynth-link`, and the client files in `clients/`); no client has used them against a
+offline (`rynth-host`, and the client files in `clients/`); no client has used them against a
 live server yet. Both are optional and gated by a capability, so the protocol number stays 1
 and a client that ignores them works as in 0.3.
 
