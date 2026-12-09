@@ -162,3 +162,4 @@ Not proven:
 - [SPEC.md](SPEC.md): the adapter protocol
 - [TESTS.md](TESTS.md): what an adapter has to pass
 - [clients/](clients): the client side, ready to copy
+- [LICENSE](LICENSE): MIT, for the protocol spec and the client files
