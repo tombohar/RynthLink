@@ -43,8 +43,24 @@ RynthCore `tools/AdapterTests`.
 | 22 | Turn panels on with RynthAi loaded, change nothing else | The Rynth bar and the dashboard appear, its icons and numbers drawn |
 | 23 | Click a button on the bar, then the dashboard's close button | The window opens and closes, and stays closed |
 
+## With `replay` (proposed 0.4, not implemented yet)
+
+| # | Do | Pass when |
+|---|---|---|
+| 24 | Start Rynth after the character is in the world, with the client replaying its history | Vitals and inventory read correctly, and no chat or object-created events fire for old history |
+| 25 | Same, then use an item | The use works as if Rynth had been there from login |
+| 26 | Start Rynth late with a client that doesn't offer `replay` | Rynth asks for a relog, as in 0.3 |
+
+## With `action_results` (proposed 0.4, not implemented yet)
+
+| # | Do | Pass when |
+|---|---|---|
+| 27 | Ask Rynth to use an item while the client is busy | Rynth is told busy and the call fails at once |
+| 28 | Ask Rynth to use an item that isn't there | Rynth gets a refusal with a code |
+| 29 | Use a client that sends no results | Actions still work and Rynth never waits |
+
 ## With `own_actions`
 
 | # | Do | Pass when |
 |---|---|---|
-| 24 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |
+| 30 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |

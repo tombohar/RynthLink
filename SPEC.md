@@ -1,7 +1,12 @@
-# Adapter protocol, version 1 (draft 0.3)
+# Adapter protocol, version 1 (draft 0.4)
 
 Implemented by `rynth-adapter` and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
+
+Draft 0.4 adds three things, marked **Proposed 0.4**: late attach with replay, action
+results, and a written session lifecycle. None of the first two is implemented yet. Both are
+optional and gated by a capability, so the protocol number stays 1 and a client that ignores
+them works as in 0.3.
 
 ## Roles
 
@@ -21,8 +26,13 @@ One connection per game session. Several clients on one PC means one connection 
 - The first frame must be `HELLO` with the token, within 5 seconds and under 64 KiB.
   Otherwise Rynth closes the connection.
 - Connect before the character enters the world. Connected later, Rynth has missed the
-  login and asks the player to log out and in again.
+  login and asks the player to log out and in again, unless the client can send a replay
+  (see Late attach).
 - Never forward the login request or anything else that holds the password.
+- The token keeps other users and other programs off the socket: they can connect to the
+  port but cannot say hello. It does not protect against another program running as the
+  same user, which can read the token file and could drive the character with or without
+  Rynth. A named pipe would not change that.
 - No Rynth running is normal: the client carries on without it. A Rynth that was killed
   leaves its port file behind, so don't let the game wait on a connect that isn't answered.
 
@@ -39,6 +49,9 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x07` | SELECTION | `u32 objectId`, 0 for none | no |
 | `0x08` | UI_VIEW | `f32 width height scale`, `u8 visible` | `ui` |
 | `0x09` | UI_INPUT | events (see Panels) | `ui` |
+| `0x0A` | REPLAY_BEGIN | empty (proposed 0.4) | `replay` |
+| `0x0B` | REPLAY_END | empty (proposed 0.4) | `replay` |
+| `0x0C` | ACTION_RESULT | `u32 id`, `u8 status`, `u32 code` (proposed 0.4) | `action_results` |
 
 ```json
 {"protocol":1, "token":"...", "client":"ExampleClient 0.3", "account":"name",
@@ -65,9 +78,10 @@ One connection per game session. Several clients on one PC means one connection 
 
 | Type | Name | Body | Capability |
 |---|---|---|---|
-| `0x81` | HELLO_ACK | JSON: `protocol`, `commandPrefixes` | required |
+| `0x81` | HELLO_ACK | JSON: `protocol`, `commandPrefixes`, `features` (proposed 0.4) | required |
 | `0x82` | SEND_ACTION | `u32 actionType`, payload | required |
 | `0x83` | PRINT | `u32 chatType`, UTF-8 text | required |
+| `0x84` | SEND_ACTION_TRACKED | `u32 id`, `u32 actionType`, payload (proposed 0.4) | `action_results` |
 | `0x90` | KEY | `u32 motion`, `u8 down`, `u8 run` | `move` |
 | `0x91` | AUTORUN | `u8 on` | `move` |
 | `0x92` | STOP | empty | `move` |
@@ -145,7 +159,54 @@ dashboard) are listed in its manifest and hosted by Rynth, so they need nothing 
 client: they are more triangles in the same frames.
 
 Not there yet: the engine's own faces (meta and loot editors, chat) are not plugin code and
-do not appear, and plugin icons are not sent (they need textures from the game's dat files).
+do not appear, and plugin icons are not sent (Rynth could decode them from the dat files
+named in HELLO).
+
+Known limits:
+- The font is baked at one size and scaled with the client's `scale`, so text looks soft at
+  large UI scales. Baking at the real scale is planned.
+- `UI_FRAME` carries the capture flags only. A client that needs to know each window's
+  rectangle can hit-test the triangles it last received; a per-window rectangle list is the
+  next addition if clicks at window edges misroute.
+
+## Late attach (capability `replay`, proposed 0.4)
+
+A client that connects after the character is in the world can send what Rynth missed, so
+Rynth rebuilds its state instead of asking for a relog.
+
+- Send `REPLAY_BEGIN`, then the history as ordinary `SERVER_MESSAGE` frames (and `POSE`
+  and `SERVER_TIME` if useful), in their original order and direction, then `REPLAY_END`,
+  then live traffic as usual.
+- Between the markers Rynth builds its world from the messages but delivers no events to
+  plugins: no chat lines, no object-created events for old history. At `REPLAY_END` it
+  treats the character as just logged in.
+- What to keep is the client's choice. It needs the records that define the current state:
+  the character list and the world-entry records, and the latest update of each kind for
+  each object still present. Chat is history, not state, and can be left out. A record the
+  client doesn't understand should be kept.
+- Rynth lists `"replay"` in the `features` of `HELLO_ACK` when it accepts replays. A client
+  sends markers only after seeing it.
+- Without `replay`, behaviour is as in 0.3: a late connection asks for a relog.
+- Each client that wants this keeps its own log. Rynth can't: it only sees messages from
+  the moment it connects.
+
+## Action results (capability `action_results`, proposed 0.4)
+
+Lets the client say "I didn't start that", which Rynth otherwise can't see.
+
+- When the client lists `action_results` and Rynth lists `"action_results"` in `features`,
+  Rynth sends `SEND_ACTION_TRACKED` instead of `SEND_ACTION`: a `u32 id` first, then the
+  same type and payload. The client answers with `ACTION_RESULT` carrying that id.
+- **status:** 0 accepted (it was sent to the server), 1 busy (the client won't start it
+  now), 2 refused (it can't be done: no such item, out of range and the like), 3 failed to
+  send.
+- **code:** an AC error code if one fits, otherwise 0.
+- The server's own answer (use done, error) still arrives as a `SERVER_MESSAGE`. A result is
+  only the client's own outcome. Rynth treats busy, refused and failed as a failed call and
+  reports the code as the last error.
+- A client may skip results for actions it doesn't track. Rynth never waits for one.
+- The client may turn the action type and payload into its own typed operations. The payload
+  layout is the server's.
 
 ## What stays the client's job
 
@@ -155,10 +216,23 @@ do not appear, and plugin icons are not sent (they need textures from the game's
 - **Releasing every key Rynth held** if the connection drops or the player teleports.
   The files in `clients/` do the first; call `ReleaseKeys` (C++) for the second.
 
-## Logging out
+## Session lifecycle
 
-Stay connected. When Rynth sees the server's logout it reloads its plugins and waits for
-the next login.
+How 0.3 behaves, written down:
+
+- **One connection per game session**, meaning one client process. Rynth keeps listening for
+  more. Each connection has its own plugin host and its own state. `HELLO` is sent once.
+- **Who starts Rynth:** the player, for now. A client may start it at login. The protocol
+  doesn't change.
+- **Logging out:** stay connected. When Rynth sees the character return to the character
+  list after being in the world, it reloads its plugins and waits for the next login. A
+  character switch is the same.
+- **Connection lost or closed by Rynth:** the client releases every key Rynth held, keeps
+  playing, and may try again later, not in a tight loop. Reconnecting in the world is a late
+  attach: with `replay` the client sends its history, without it Rynth asks for a relog.
+- **The client exits or crashes:** Rynth ends that session and keeps listening.
+- **Rynth was killed:** the port file may remain. A client must not wait on a connect that
+  isn't answered.
 
 ## What each capability unlocks
 
@@ -170,6 +244,8 @@ the next login.
 | `select` | Rynth and the player share a target |
 | `ui` | Rynth's own windows (RynthAi's Mini Remote and the like) over the game |
 | `own_actions` | Safer play alongside the bot |
+| `replay` | Connecting after world entry, or after a Rynth restart, without a relog (proposed 0.4) |
+| `action_results` | Rynth learns when the client won't start an action (proposed 0.4) |
 
 Without `move` or `jump`, plugins are told those calls failed.
 
@@ -179,8 +255,9 @@ Without `move` or `jump`, plugins are told those calls failed.
 
 ## Open questions
 
-1. A Rynth started or restarted mid-session needs a relog. The adapter could instead keep
-   the messages since login and replay them.
+1. A Rynth started or restarted mid-session needs a relog until `replay` is implemented
+   (see Late attach). The exact marker format and what counts as enough history are still
+   open.
 2. How do clients react to actions they didn't start, such as pending item moves?
 3. Work on Rynth's side:
    - About 34 plugin functions RynthAi calls are still empty (first count), including
