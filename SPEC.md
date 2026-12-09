@@ -260,11 +260,12 @@ Without `move` or `jump`, plugins are told those calls failed.
 
 ## Open questions
 
-1. A Rynth started or restarted mid-session needs a relog until `replay` is implemented
-   (see Late attach). The exact marker format and what counts as enough history are still
-   open.
+1. `replay` (see Late attach) is built on Rynth's side, but no client has sent a real history
+   yet. Whether the guidance on what to keep is enough will show when one does.
 2. How do clients react to actions they didn't start, such as pending item moves?
-3. Work on Rynth's side:
-   - About 34 plugin functions RynthAi calls are still empty (first count), including
-     vendor, trade and world markers.
-   - RynthAi still reads retail memory directly for the fellowship and the game clock.
+
+Some RynthAi features don't work in a linked client yet, for reasons on Rynth's side rather
+than in this protocol: about 34 plugin functions RynthAi calls are still empty in RynthHost
+(first count, including vendor, trade and world markers), and RynthAi still reads the retail
+client's memory for the fellowship and the game clock. That is RynthHost's work; a client
+maker has nothing to do for it.
