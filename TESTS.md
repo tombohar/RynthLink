@@ -29,8 +29,20 @@ RynthCore `tools/AdapterTests`.
 | 12 | Close Rynth while the character is running | The character stops |
 | 13 | Run a route with a jump | The jump is made |
 
+## With `ui`
+
+| # | Do | Pass when |
+|---|---|---|
+| 15 | Turn panels on, then run `/ra remote show` | The Mini Remote appears over the game, text and checkboxes readable |
+| 16 | Click a checkbox and a button in it | It reacts, and the character does not walk or turn from the click |
+| 17 | Hover it and use the mouse wheel | Rynth gets the wheel, the game doesn't zoom |
+| 18 | Drag the window | It follows the pointer and stays where you drop it |
+| 19 | Click the game outside every Rynth window | The game gets the click |
+| 20 | Turn panels off | The window goes and the game has all input again |
+| 21 | Resize the game window with panels on | The panels follow without stretching |
+
 ## With `own_actions`
 
 | # | Do | Pass when |
 |---|---|---|
-| 14 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |
+| 22 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |

@@ -1,4 +1,4 @@
-# Adapter protocol, version 1 (draft 0.2)
+# Adapter protocol, version 1 (draft 0.3)
 
 Implemented by `rynth-adapter` and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
@@ -37,6 +37,8 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x05` | COMMAND | UTF-8 chat line the player typed | yes |
 | `0x06` | OWN_ACTION | `u32 actionType`, payload | if the client can |
 | `0x07` | SELECTION | `u32 objectId`, 0 for none | no |
+| `0x08` | UI_VIEW | `f32 width height scale`, `u8 visible` | `ui` |
+| `0x09` | UI_INPUT | events (see Panels) | `ui` |
 
 ```json
 {"protocol":1, "token":"...", "client":"ExampleClient 0.3", "account":"name",
@@ -72,6 +74,8 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x93` | FACE | `f32` degrees, 0 = north, clockwise | `move` |
 | `0x94` | JUMP | `f32 extent` (0 to 1), `f32 vx vy vz` | `jump` |
 | `0xA0` | SELECT | `u32 objectId` | `select` |
+| `0xB0` | UI_TEXTURE | `u64 id`, `u8 op`, then for a set `u16 w h` and RGBA bytes | `ui` |
+| `0xB1` | UI_FRAME | draw data (see Panels) | `ui` |
 
 Ignore a type you don't know.
 
@@ -92,6 +96,54 @@ to understand the payload.
 | Turn right / left | `0x6500000D` / `0x6500000E` |
 | Sidestep right / left | `0x6500000F` / `0x65000010` |
 | Ready (stop forward) | `0x41000003` |
+
+## Panels (capability `ui`)
+
+Rynth's plugins draw their windows with ImGui. The adapter runs that ImGui itself and sends
+the result, so a client needs no ImGui and no plugin code: it draws triangles and sends
+the player's input back. Nothing is sent until the client says the panels are visible.
+
+**UI_VIEW:** the area the windows cover, in pixels (`width`, `height`), a DPI `scale`
+(1 = 96 dpi) and `visible`. Send it when the player turns panels on or off, and when the
+area changes size. While `visible` is 0 Rynth draws and sends nothing.
+
+**UI_INPUT:** a list of events, each a kind byte and its payload. Coordinates are pixels
+from the top left of the area.
+
+| Kind | Event | Payload |
+|---|---|---|
+| 1 | mouse position | `f32 x y` |
+| 2 | mouse button | `u8 button` (0 left, 1 right, 2 middle), `u8 down` |
+| 3 | wheel | `f32 dx dy` |
+| 4 | key | `u16 virtual-key`, `u8 down` (Windows virtual-key codes) |
+| 5 | character | `u32 codepoint` (text, not keys) |
+| 6 | focus lost | none (releases every key and button) |
+
+**UI_TEXTURE:** `op` 1 sets texture `id` (`u16 width`, `u16 height`, then RGBA, 8 bits each,
+straight alpha), `op` 0 deletes it. The font atlas is id 1 and arrives before the first
+frame that uses it. Draw with bilinear filtering, clamped, and alpha blending
+(source alpha, one minus source alpha).
+
+**UI_FRAME:** `u32 seq`, `u8 flags`, `u32 listCount`, then per list `u32 vertices`,
+`u32 indices`, `u32 commands`, the vertices, the indices (`u16`), and the commands.
+
+- **flags:** 1 = a Rynth window is under the pointer, 2 = a text box or window has the
+  keyboard, 4 = typed characters are wanted. When bit 1 is set the client keeps the click
+  and the wheel from the game; when bit 2 is set it keeps keys from the game. Take a
+  press and its release together: if the press went to Rynth, so does the release.
+- **vertex (20 bytes):** `f32 x y u v`, then `u8 r g b a`, straight alpha, not premultiplied.
+- **command (36 bytes):** `f32 clipX0 clipY0 clipX1 clipY1`, `u64 texture`, `u32 vertexOffset`,
+  `u32 indexOffset`, `u32 elementCount`. Draw `elementCount` indices starting at
+  `indexOffset`, adding `vertexOffset` to each, with the clip as a scissor.
+- A frame equal to the last one is not sent: keep drawing the previous one. Frames come
+  at most about 30 times a second.
+
+Toggle it from the client however it likes (the AC:Unreal adapter uses `/rui`). Rynth's own
+windows are opened with Rynth's own commands, for example `/ra remote show`.
+
+Not there yet: the engine's own faces (dashboard, meta and loot editors, chat) are not
+plugin code and do not appear, and plugin icons are not sent (they need textures from the
+game's dat files).
 
 ## What stays the client's job
 
@@ -114,14 +166,13 @@ the next login.
 | `move` | Routes, approaching, kiting |
 | `jump` | Routes with jumps |
 | `select` | Rynth and the player share a target |
+| `ui` | Rynth's own windows (RynthAi's Mini Remote and the like) over the game |
 | `own_actions` | Safer play alongside the bot |
 
 Without `move` or `jump`, plugins are told those calls failed.
 
 ## Planned, not designed
 
-- **Panels in game:** Rynth sends ImGui draw data, the client draws it and sends mouse
-  and keys back.
 - **World markers:** Rynth sends lines, the client draws them.
 
 ## Open questions

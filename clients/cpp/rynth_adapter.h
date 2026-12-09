@@ -40,6 +40,36 @@
 
 namespace rynth {
 
+/// One ImGui draw command: elemCount indices from idxOffset (vertex indices are offset by vtxOffset),
+/// scissored to the clip rectangle, with the texture the client was given under that id.
+struct UiCommand {
+    float clip[4];  // x0, y0, x1, y1
+    uint64_t texture;
+    uint32_t vtxOffset, idxOffset, elemCount;
+};
+
+/// A vertex: position and texture coordinates in pixels / 0..1, and a straight-alpha colour as R, G, B, A.
+struct UiVertex {
+    float x, y, u, v;
+    uint8_t r, g, b, a;
+};
+
+/// One ImGui draw list. Add a command's vtxOffset to every index it uses.
+struct UiDrawList {
+    std::vector<UiVertex> vertices;
+    std::vector<uint16_t> indices;
+    std::vector<UiCommand> commands;
+};
+
+/// A whole panel picture, and what Rynth wants the player's input for.
+struct UiFrameData {
+    uint32_t sequence = 0;
+    bool wantMouse = false;     // the pointer is over a Rynth window: it, not the game, should get the click
+    bool wantKeyboard = false;  // a Rynth window has the keyboard: don't also pass keys to the game
+    bool wantText = false;      // typed characters are wanted
+    std::vector<UiDrawList> lists;
+};
+
 /// What a client does when Rynth asks. Movement is only asked for if you offered
 /// "move" (and "jump"), selection only with "select".
 class Client {
@@ -60,15 +90,22 @@ public:
     virtual void Face(float /*headingDegrees*/) {}
     virtual void Jump(float /*extent*/, float /*vx*/, float /*vy*/, float /*vz*/) {}
     virtual void Select(uint32_t /*objectId*/) {}
+
+    /// Only with the "ui" capability: make or replace texture `id` (RGBA, 8 bits each, straight alpha).
+    virtual void UiTexture(uint64_t /*id*/, int /*width*/, int /*height*/, const uint8_t* /*rgba*/) {}
+    virtual void UiTextureDestroy(uint64_t /*id*/) {}
+    /// Only with the "ui" capability: draw this on top of the game; keep drawing the last one until the next arrives.
+    virtual void UiFrame(const UiFrameData& /*frame*/) {}
 };
 
 namespace frames {
 constexpr int Protocol = 1;
 constexpr uint32_t MaxLength = 16u * 1024 * 1024;
 constexpr uint8_t Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
-                  OwnAction = 0x06, Selection = 0x07;
+                  OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09;
 constexpr uint8_t HelloAck = 0x81, SendAction = 0x82, Print = 0x83, Key = 0x90, AutoRun = 0x91, Stop = 0x92,
-                  Face = 0x93, Jump = 0x94, Select = 0xA0;
+                  Face = 0x93, Jump = 0x94, Select = 0xA0, UiTexture = 0xB0, UiFrame = 0xB1;
+constexpr uint8_t InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
 }  // namespace frames
 
 class Adapter {
@@ -97,6 +134,7 @@ public:
         prefixes_.clear();
         in_.clear();
         out_.clear();
+        input_.clear();
         error_.clear();
         if (discovery.empty()) discovery = DefaultDiscoveryPath();
 
@@ -193,11 +231,63 @@ public:
     /// The player selected something.
     void Selection(uint32_t objectId) { Send(frames::Selection, &objectId, 4); }
 
+    // ── panels (capability "ui") ─────────────────────────────────────────────
+
+    /// Where Rynth's panels go: the size in pixels of the area they cover, the player's interface scale
+    /// (1 = normal) and whether to draw them. Send it when it changes; no frames come until it says visible.
+    void UiView(float width, float height, float scale, bool visible) {
+        uint8_t b[13];
+        std::memcpy(b, &width, 4);
+        std::memcpy(b + 4, &height, 4);
+        std::memcpy(b + 8, &scale, 4);
+        b[12] = visible ? 1 : 0;
+        Send(frames::UiView, b, sizeof(b));
+    }
+
+    /// The pointer in pixels from the top left of that area. Send it while panels are visible, over them or not.
+    /// To say it left, send -3.4e38 for both.
+    void UiMouseMove(float x, float y) {
+        uint8_t b[9] = {frames::InputMousePos};
+        std::memcpy(b + 1, &x, 4);
+        std::memcpy(b + 5, &y, 4);
+        input_.insert(input_.end(), b, b + sizeof(b));
+    }
+    /// Button 0 left, 1 right, 2 middle.
+    void UiMouseButton(int button, bool down) {
+        const uint8_t b[3] = {frames::InputMouseButton, static_cast<uint8_t>(button), static_cast<uint8_t>(down ? 1 : 0)};
+        input_.insert(input_.end(), b, b + sizeof(b));
+    }
+    /// Wheel notches: positive y is up, positive x is right.
+    void UiWheel(float dx, float dy) {
+        uint8_t b[9] = {frames::InputWheel};
+        std::memcpy(b + 1, &dx, 4);
+        std::memcpy(b + 5, &dy, 4);
+        input_.insert(input_.end(), b, b + sizeof(b));
+    }
+    /// A key as a Windows virtual-key code (VK_RETURN, VK_LEFT, 'A', ...), the modifiers too.
+    void UiKey(int virtualKey, bool down) {
+        const uint16_t vk = static_cast<uint16_t>(virtualKey);
+        const uint8_t b[4] = {frames::InputKey, static_cast<uint8_t>(vk & 0xFF), static_cast<uint8_t>(vk >> 8), static_cast<uint8_t>(down ? 1 : 0)};
+        input_.insert(input_.end(), b, b + sizeof(b));
+    }
+    /// A typed character (a Unicode code point), while the last frame's wantText is set.
+    void UiChar(uint32_t codePoint) {
+        uint8_t b[5] = {frames::InputChar};
+        std::memcpy(b + 1, &codePoint, 4);
+        input_.insert(input_.end(), b, b + sizeof(b));
+    }
+    /// The window lost focus: every key and button is up.
+    void UiFocusLost() { input_.push_back(frames::InputFocusLost); }
+
     // ── Rynth to client ──────────────────────────────────────────────────────
 
     /// Does what Rynth has asked since the last call. If the connection has dropped,
     /// releases any key Rynth was holding, once. On a teleport, call ReleaseKeys() yourself.
     void Poll() {
+        if (!input_.empty()) {
+            Send(frames::UiInput, input_.data(), input_.size());
+            input_.clear();
+        }
         Flush();
         Receive();
         size_t at = 0;
@@ -233,7 +323,7 @@ private:
     bool started_ = false, ready_ = false, autoRun_ = false;
     std::set<uint32_t> held_;
     std::vector<std::string> prefixes_;
-    std::vector<uint8_t> in_, out_;
+    std::vector<uint8_t> in_, out_, input_;
     std::string error_;
 
     static constexpr size_t MaxBacklog = 32u * 1024 * 1024;
@@ -316,6 +406,69 @@ private:
         return v;
     }
 
+    static uint64_t U64(const uint8_t* p) {
+        uint64_t v;
+        std::memcpy(&v, p, 8);
+        return v;
+    }
+
+    void ParseTexture(const uint8_t* b, size_t n) {
+        if (n < 9) return;
+        const uint64_t id = U64(b);
+        if (b[8] == 0) {
+            client_.UiTextureDestroy(id);
+            return;
+        }
+        if (n < 13) return;
+        const int width = b[9] | (b[10] << 8), height = b[11] | (b[12] << 8);
+        if (width == 0 || height == 0 || n - 13 < static_cast<size_t>(width) * height * 4) return;
+        client_.UiTexture(id, width, height, b + 13);
+    }
+
+    void ParseFrame(const uint8_t* b, size_t n) {
+        if (n < 9) return;
+        UiFrameData frame;
+        frame.sequence = U32(b);
+        frame.wantMouse = (b[4] & 1) != 0;
+        frame.wantKeyboard = (b[4] & 2) != 0;
+        frame.wantText = (b[4] & 4) != 0;
+        const uint32_t lists = U32(b + 5);
+        size_t at = 9;
+        for (uint32_t i = 0; i < lists; i++) {
+            if (n - at < 12) return;
+            const uint64_t vertices = U32(b + at), indices = U32(b + at + 4), commands = U32(b + at + 8);
+            at += 12;
+            if (vertices * 20 + indices * 2 + commands * 36 > n - at) return;
+            UiDrawList list;
+            list.vertices.resize(static_cast<size_t>(vertices));
+            for (uint64_t v = 0; v < vertices; v++, at += 20) {
+                UiVertex& out = list.vertices[static_cast<size_t>(v)];
+                out.x = F32(b + at);
+                out.y = F32(b + at + 4);
+                out.u = F32(b + at + 8);
+                out.v = F32(b + at + 12);
+                out.r = b[at + 16];
+                out.g = b[at + 17];
+                out.b = b[at + 18];
+                out.a = b[at + 19];
+            }
+            list.indices.resize(static_cast<size_t>(indices));
+            if (indices) std::memcpy(list.indices.data(), b + at, static_cast<size_t>(indices) * 2);
+            at += static_cast<size_t>(indices) * 2;
+            list.commands.resize(static_cast<size_t>(commands));
+            for (uint64_t c = 0; c < commands; c++, at += 36) {
+                UiCommand& out = list.commands[static_cast<size_t>(c)];
+                for (int k = 0; k < 4; k++) out.clip[k] = F32(b + at + 4 * k);
+                out.texture = U64(b + at + 16);
+                out.vtxOffset = U32(b + at + 24);
+                out.idxOffset = U32(b + at + 28);
+                out.elemCount = U32(b + at + 32);
+            }
+            frame.lists.push_back(std::move(list));
+        }
+        client_.UiFrame(frame);
+    }
+
     void Dispatch(uint8_t type, const uint8_t* b, size_t n) {
         switch (type) {
             case frames::HelloAck: {
@@ -357,6 +510,12 @@ private:
                 break;
             case frames::Select:
                 if (n >= 4) client_.Select(U32(b));
+                break;
+            case frames::UiTexture:
+                ParseTexture(b, n);
+                break;
+            case frames::UiFrame:
+                ParseFrame(b, n);
                 break;
             default:
                 break;  // a newer Rynth: ignore what we don't know

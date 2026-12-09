@@ -2,9 +2,9 @@
 
 **Goal:** a client maker adds a small adapter and gets RynthAi, instead of writing a bot.
 
-**Status (2026-12-08):** first version built and tested offline, including inside AC:Unreal, a
-client someone else wrote. It has not yet run against a live server. See
-[Proven and not proven](#proven-and-not-proven).
+**Status (2026-12-09):** first version built and tested offline, including inside AC:Unreal, a
+client someone else wrote, and run once against a live server (a buff). Rynth's own windows
+now draw inside AC:Unreal too, offline. See [Proven and not proven](#proven-and-not-proven).
 
 ## How can one Rynth work with clients built so differently?
 
@@ -63,6 +63,18 @@ Rynth asks Key(motion, down)        ->  client.hold_or_release(motion, down)
 Rynth asks Print(text)              ->  client.chat.add(text)
 ```
 
+Optional, capability `ui` (Rynth's windows over the game, see [SPEC.md](SPEC.md#panels-capability-ui)):
+
+```text
+Rynth sends UiTexture / UiFrame     ->  draw the triangles over the game
+player moves / clicks / types       ->  adapter.UiMouseMove / UiMouseButton / UiWheel / UiKey / UiChar
+panels on or off, or the area grows ->  adapter.UiView(width, height, scale, visible)
+frame.wantMouse / wantKeyboard      ->  keep that input from the game
+```
+
+The client needs no ImGui and no plugin code: the adapter runs the plugins' ImGui itself and sends
+the result. AC:Unreal's version is about 480 lines (`RynthPanels.cpp` and `.h`) plus some glue, and turns on with `/rui`.
+
 The `client.` calls are the part that differs between clients. Then work through
 [TESTS.md](TESTS.md).
 
@@ -117,15 +129,26 @@ Proven offline, with a recorded ACE session standing in for the server:
 - Inside AC:Unreal (a few marked hooks and a plugin): unedited RynthAi enters the world with the
   character, prints its replies in the game's chat, turns the character and reads the heading
   back, and jumps and walks the way it faces.
+- Rynth's windows: the real RynthAi Mini Remote is drawn by Rynth, sent as triangles and painted
+  over AC:Unreal's game view, with its font, buttons, checkboxes and drop-downs. A pointer over
+  it is Rynth's (the game doesn't get the click), unchanged pictures aren't resent, hiding it
+  stops the stream, and a client that didn't ask for `ui` gets nothing. A software drawing of
+  the same frames is in RynthCore's `tools/AdapterTests`.
+
+Proven live (2026-12-09, AC:Unreal on a private ACE server): the character logged in, `/ra` commands
+answered in the game's chat, and Rynth cast a buff (Blackmoor's Favor) over the socket.
 
 Proven earlier, without an adapter (RynthCore `docs/HEADLESS.md`, 2026-10-28): unedited
 RynthAi buffed, fought and looted on the headless host against a local ACE server.
 
 Not proven:
 
-- A buff, fight and loot over the socket against a live server.
+- A fight and loot over the socket against a live server (one buff is the only live result).
 - That a client someone else wrote copes with actions it didn't start. This is the real bet.
-- Showing Rynth's panels inside the game. Today Rynth is driven by chat commands.
+- Rynth's windows in a live game: clicking, typing and dragging by hand. Offline, only the
+  picture and the pointer capture are checked. The player's mouse and keys have not been tried.
+- What panels don't show: the engine's own faces (dashboard, meta and loot editors, chat),
+  and plugin icons. Window positions are not remembered between runs of `rynth-adapter`.
 
 ## Next
 

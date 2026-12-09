@@ -29,11 +29,14 @@ public static class Frames
 
     // client to Rynth
     public const byte Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
-        OwnAction = 0x06, Selection = 0x07;
+        OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09;
 
     // Rynth to client
     public const byte HelloAck = 0x81, SendAction = 0x82, Print = 0x83, Key = 0x90, AutoRun = 0x91, Stop = 0x92,
-        Face = 0x93, Jump = 0x94, Select = 0xA0;
+        Face = 0x93, Jump = 0x94, Select = 0xA0, UiTexture = 0xB0, UiFrame = 0xB1;
+
+    /// <summary>UI_INPUT event kinds.</summary>
+    public const byte InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
 
     /// <summary>u32 cell, f32 x y z, f32 qw qx qy qz, u8 onGround.</summary>
     public const int PoseLength = 4 + 7 * 4 + 1;
@@ -62,6 +65,10 @@ public sealed class AdapterLink : IDisposable
     }
 
     public Socket Socket => _socket;
+
+    /// <summary>Bytes queued to send that the other side has not taken yet.</summary>
+    public int Pending => _outEnd - _outStart;
+
     public bool Closed { get; private set; }
     public string CloseReason { get; private set; } = "";
 
@@ -178,6 +185,35 @@ public sealed class AdapterLink : IDisposable
     public void Dispose() => Close("disposed");
 }
 
+/// <summary>One ImGui draw command: ElemCount indices from IdxOffset, vertex indices offset by VtxOffset, scissored to the clip rectangle.</summary>
+public readonly record struct UiCommand(float ClipX0, float ClipY0, float ClipX1, float ClipY1, ulong Texture,
+    uint VtxOffset, uint IdxOffset, uint ElemCount);
+
+/// <summary>
+/// One ImGui draw list. A vertex is 20 bytes: f32 x, f32 y, f32 u, f32 v, then four colour bytes
+/// R, G, B, A (straight alpha). An index is a u16; add the command's VtxOffset to it.
+/// </summary>
+public sealed class UiDrawList
+{
+    public const int VertexSize = 20, CommandSize = 36;
+    public int VertexCount, IndexCount;
+    public ReadOnlyMemory<byte> Vertices, Indices;
+    public UiCommand[] Commands = Array.Empty<UiCommand>();
+}
+
+/// <summary>A whole panel picture, and what Rynth wants the player's input for.</summary>
+public sealed class UiFrameData
+{
+    public uint Sequence;
+    /// <summary>The pointer is over a Rynth window: it, not the game, should have the click.</summary>
+    public bool WantMouse;
+    /// <summary>A Rynth window has the keyboard (a text box is active): don't also pass keys to the game.</summary>
+    public bool WantKeyboard;
+    /// <summary>Typed characters are wanted (a text box is active).</summary>
+    public bool WantText;
+    public List<UiDrawList> Lists = new();
+}
+
 /// <summary>
 /// What a client does when Rynth asks. Movement is only asked for if the client offered
 /// "move" (and "jump"), selection only with "select".
@@ -204,6 +240,14 @@ public interface IRynthClient
     void Jump(float extent, float vx, float vy, float vz);
 
     void Select(uint objectId);
+
+    /// <summary>Only with the "ui" capability: make or replace texture <paramref name="id"/> (RGBA, 8 bits each, straight alpha).</summary>
+    void UiTexture(ulong id, int width, int height, ReadOnlySpan<byte> rgba) { }
+
+    void UiTextureDestroy(ulong id) { }
+
+    /// <summary>Only with the "ui" capability: draw this on top of the game. Keep drawing the last one until the next arrives.</summary>
+    void UiFrame(UiFrameData frame) { }
 }
 
 /// <summary>A client's connection to Rynth.</summary>
@@ -212,6 +256,7 @@ public sealed class AdapterClient : IDisposable
     private readonly AdapterLink _link;
     private readonly IRynthClient _client;
     private readonly HashSet<uint> _held = new();
+    private readonly MemoryStream _input = new();
     private bool _autoRun;
 
     private AdapterClient(AdapterLink link, IRynthClient client)
@@ -329,6 +374,75 @@ public sealed class AdapterClient : IDisposable
         _link.Send(type, b);
     }
 
+    // ── panels (capability "ui") ────────────────────────────────────────────
+
+    /// <summary>
+    /// Where Rynth's panels go: the size of the area they cover in pixels, the player's interface
+    /// scale (1 = normal) and whether to draw them at all. Send it when it changes; no frames come
+    /// until it says visible.
+    /// </summary>
+    public void UiView(float width, float height, float scale, bool visible)
+    {
+        Span<byte> b = stackalloc byte[13];
+        BinaryPrimitives.WriteSingleLittleEndian(b, width);
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(4), height);
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(8), scale);
+        b[12] = visible ? (byte)1 : (byte)0;
+        _link.Send(Frames.UiView, b);
+    }
+
+    /// <summary>The pointer, in pixels from the top left of the area given to <see cref="UiView"/>. Send it while panels are visible, over them or not.</summary>
+    public void UiMouseMove(float x, float y)
+    {
+        Span<byte> b = stackalloc byte[9];
+        b[0] = Frames.InputMousePos;
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(1), x);
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(5), y);
+        _input.Write(b);
+    }
+
+    /// <summary>Button 0 left, 1 right, 2 middle.</summary>
+    public void UiMouseButton(int button, bool down) => _input.Write(new byte[] { Frames.InputMouseButton, (byte)button, down ? (byte)1 : (byte)0 });
+
+    /// <summary>Wheel notches: positive y is up, positive x is right.</summary>
+    public void UiWheel(float dx, float dy)
+    {
+        Span<byte> b = stackalloc byte[9];
+        b[0] = Frames.InputWheel;
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(1), dx);
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(5), dy);
+        _input.Write(b);
+    }
+
+    /// <summary>A key as a Windows virtual-key code (VK_RETURN 0x0D, VK_LEFT 0x25, 'A' 0x41, ...), including the modifiers.</summary>
+    public void UiKey(int virtualKey, bool down)
+    {
+        Span<byte> b = stackalloc byte[4];
+        b[0] = Frames.InputKey;
+        BinaryPrimitives.WriteUInt16LittleEndian(b.Slice(1), (ushort)virtualKey);
+        b[3] = down ? (byte)1 : (byte)0;
+        _input.Write(b);
+    }
+
+    /// <summary>A typed character (a Unicode code point), only while <see cref="UiFrameData.WantText"/> is set.</summary>
+    public void UiChar(uint codePoint)
+    {
+        Span<byte> b = stackalloc byte[5];
+        b[0] = Frames.InputChar;
+        BinaryPrimitives.WriteUInt32LittleEndian(b.Slice(1), codePoint);
+        _input.Write(b);
+    }
+
+    /// <summary>The window lost focus: every key and button is up.</summary>
+    public void UiFocusLost() => _input.WriteByte(Frames.InputFocusLost);
+
+    private void FlushInput()
+    {
+        if (_input.Length == 0) return;
+        _link.Send(Frames.UiInput, _input.GetBuffer().AsSpan(0, (int)_input.Length));
+        _input.SetLength(0);
+    }
+
     // ── Rynth to client ─────────────────────────────────────────────────────
 
     /// <summary>
@@ -337,6 +451,7 @@ public sealed class AdapterClient : IDisposable
     /// </summary>
     public void Poll()
     {
+        FlushInput();
         _link.Flush();
         while (_link.TryReceive(out byte type, out byte[] body))
             Dispatch(type, body);
@@ -400,7 +515,70 @@ public sealed class AdapterClient : IDisposable
             case Frames.Select when b.Length >= 4:
                 _client.Select(BinaryPrimitives.ReadUInt32LittleEndian(b));
                 break;
+            case Frames.UiTexture when b.Length >= 9:
+                ParseTexture(b);
+                break;
+            case Frames.UiFrame when b.Length >= 9:
+                ParseFrame(b);
+                break;
         }
+    }
+
+    private void ParseTexture(ReadOnlySpan<byte> b)
+    {
+        ulong id = BinaryPrimitives.ReadUInt64LittleEndian(b);
+        if (b[8] == 0)
+        {
+            _client.UiTextureDestroy(id);
+            return;
+        }
+        if (b.Length < 13) return;
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(9)), height = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(11));
+        if (width == 0 || height == 0 || b.Length - 13 < (long)width * height * 4) return;
+        _client.UiTexture(id, width, height, b.Slice(13, width * height * 4));
+    }
+
+    private void ParseFrame(ReadOnlySpan<byte> b)
+    {
+        var frame = new UiFrameData
+        {
+            Sequence = BinaryPrimitives.ReadUInt32LittleEndian(b),
+            WantMouse = (b[4] & 1) != 0,
+            WantKeyboard = (b[4] & 2) != 0,
+            WantText = (b[4] & 4) != 0,
+        };
+        uint lists = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(5));
+        int at = 9;
+        for (uint i = 0; i < lists; i++)
+        {
+            if (b.Length - at < 12) return;
+            long vertices = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at)), indices = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at + 4)),
+                commands = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at + 8));
+            at += 12;
+            long need = vertices * UiDrawList.VertexSize + indices * 2 + commands * UiDrawList.CommandSize;
+            if (need > b.Length - at) return;
+            var list = new UiDrawList
+            {
+                VertexCount = (int)vertices,
+                IndexCount = (int)indices,
+                Vertices = b.Slice(at, (int)vertices * UiDrawList.VertexSize).ToArray(),
+                Indices = b.Slice(at + (int)vertices * UiDrawList.VertexSize, (int)indices * 2).ToArray(),
+                Commands = new UiCommand[commands],
+            };
+            at += (int)vertices * UiDrawList.VertexSize + (int)indices * 2;
+            for (int c = 0; c < commands; c++, at += UiDrawList.CommandSize)
+            {
+                ReadOnlySpan<byte> m = b.Slice(at, UiDrawList.CommandSize);
+                list.Commands[c] = new UiCommand(
+                    BinaryPrimitives.ReadSingleLittleEndian(m), BinaryPrimitives.ReadSingleLittleEndian(m.Slice(4)),
+                    BinaryPrimitives.ReadSingleLittleEndian(m.Slice(8)), BinaryPrimitives.ReadSingleLittleEndian(m.Slice(12)),
+                    BinaryPrimitives.ReadUInt64LittleEndian(m.Slice(16)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(m.Slice(24)), BinaryPrimitives.ReadUInt32LittleEndian(m.Slice(28)),
+                    BinaryPrimitives.ReadUInt32LittleEndian(m.Slice(32)));
+            }
+            frame.Lists.Add(list);
+        }
+        _client.UiFrame(frame);
     }
 
     public void Dispose() => _link.Dispose();
