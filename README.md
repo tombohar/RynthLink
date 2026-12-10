@@ -103,7 +103,7 @@ host asks its network session for 35 things:
 
 | Count | What | With a link client |
 |---|---|---|
-| 21 | Use, cast, attack, move an item, wield, tell and so on | One job: send this action. Rynth builds the bytes. |
+| 21 | Use, cast, attack, move an item, wield, tell and so on (22 action types, listed in [SPEC.md](SPEC.md#action-types)) | One job: send this action. Rynth builds the bytes. |
 | 5 | Movement key, autorun, stop, turn, jump | The link client uses the client's controls |
 | 1 | The server's clock | The link client passes it on |
 | 8 | World objects, chat, run speed, login state, timers | Rynth works these out itself |

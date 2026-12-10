@@ -95,11 +95,16 @@ One connection per game session. Several clients on one PC means one connection 
 Ignore a type you don't know.
 
 **JUMP:** `vx vy vz` are in the character's own frame, as in the server's Jump action:
-x to its right, y ahead, z up. Hand `extent` and the direction to your own jump code.
+x to its right, y ahead, z up. Rynth's jumps only ever come from keys a player could hold:
+`vy` above 0 is forward and below 0 backward, `vx` above 0 is a sidestep right and below 0
+left, and 0 is neither. `vx vy` are the speeds those keys give (a forward speed of at most
+3.12, or 2.03 backward, means walking), and `vz` is the rise the Jump skill gives at that
+`extent`. A client doesn't have to reproduce the numbers: hold the matching motions, charge
+to `extent` and release. The client's own speeds and height are the truth.
 
 **SEND_ACTION:** the client wraps it as game message `0xF7B1` (`u32 sequence`,
 `u32 actionType`, payload) with its **own** sequence counter. The link client does not need
-to understand the payload.
+to understand the payload. [Action types](#action-types) lists every type Rynth sends.
 
 **KEY** values are AC's own motion commands:
 
@@ -111,6 +116,41 @@ to understand the payload.
 | Turn right / left | `0x6500000D` / `0x6500000E` |
 | Sidestep right / left | `0x6500000F` / `0x65000010` |
 | Ready (stop forward) | `0x41000003` |
+
+## Action types
+
+Every type Rynth sends in `SEND_ACTION` and `SEND_ACTION_TRACKED`. Rynth adds a type only
+with a new draft of this spec, so a client may refuse any other (with `action_results`, as
+refused). Movement, jumps, position and login never come this way: they are the `KEY` to
+`JUMP` frames, or the client's own business.
+
+Numbers are little-endian. `str` is the game's string: a `u16` length, the Latin-1 bytes,
+then zero bytes until the length field and text together fill a multiple of 4 bytes.
+
+| Type | Action | Payload |
+|---|---|---|
+| `0x0008` | Melee attack | `u32 target`, `u32 height` (1 high, 2 medium, 3 low), `f32 power` 0 to 1 |
+| `0x000A` | Missile attack | `u32 target`, `u32 height`, `f32 accuracy` 0 to 1 |
+| `0x0015` | Talk (local chat or an @command) | `str text` |
+| `0x0019` | Put item in container | `u32 item`, `u32 container`, `i32 placement` |
+| `0x001A` | Get and wield | `u32 item`, `u32 equipMask` |
+| `0x0035` | Use with target | `u32 source`, `u32 target` |
+| `0x0036` | Use | `u32 object` |
+| `0x0048` | Cast, untargeted | `u32 spell` |
+| `0x004A` | Cast, targeted | `u32 target`, `u32 spell` |
+| `0x0053` | Change combat mode | `u32 mode` (1 peace, 2 melee, 4 missile, 8 magic) |
+| `0x0054` | Merge stacks | `u32 from`, `u32 to`, `i32 amount` |
+| `0x0055` | Split stack to container | `u32 stack`, `u32 container`, `i32 placement`, `i32 amount` |
+| `0x005D` | Tell | `str message`, `str targetName` |
+| `0x00C8` | Identify (appraise) | `u32 object` |
+| `0x00CD` | Give | `u32 target`, `u32 item`, `i32 amount` |
+| `0x0195` | Stop viewing contents | `u32 container` |
+| `0x01B7` | Cancel attack | empty |
+| `0x01BF` | Query health | `u32 object` |
+| `0x01DF` | Emote | `str text` |
+| `0x01E1` | Soul emote (`/me`) | `str text` |
+| `0x0275` | Answer a confirmation | `u32 type`, `u32 context`, `u32 accept` (1 yes, 0 no) |
+| `0x027D` | Salvage | `u32 tool`, `u32 count`, then `count` × `u32 item` |
 
 ## Panels (capability `ui`)
 
@@ -175,9 +215,14 @@ Known limits:
 A client that connects after the character is in the world can send what Rynth missed, so
 Rynth rebuilds its state instead of asking for a relog.
 
-- Send `REPLAY_BEGIN`, then the history as ordinary `SERVER_MESSAGE` frames (and `POSE`
-  and `SERVER_TIME` if useful), in their original order and direction, then `REPLAY_END`,
-  then live traffic as usual.
+- Send `REPLAY_BEGIN`, then the server's messages from the history as ordinary
+  `SERVER_MESSAGE` frames (and `POSE` and `SERVER_TIME` if useful), in their original
+  order, then `REPLAY_END`, then live traffic as usual.
+- Only the server's messages are needed. Records of what the client sent (entering the
+  world, actions, combat mode) can be dropped: Rynth builds its state from the server's
+  messages alone, takes the character as in the world when it sees `PlayerCreate`
+  (`0xF746`), reads combat mode from the player's properties, and ignores `OWN_ACTION`
+  between the markers. Never send a client record as `SERVER_MESSAGE`.
 - Between the markers Rynth builds its world from the messages but delivers no events to
   plugins: no chat lines, no object-created events for old history. At `REPLAY_END` it
   treats the character as just logged in.
