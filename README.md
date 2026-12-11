@@ -87,11 +87,21 @@ The `client.` calls are the part that differs between clients. Then work through
 
 ## Running Rynth
 
-`rynth-host` is RynthHost, Rynth's side. It is built from the RynthCore sources and is not in a
-release yet.
+`rynth-host` is RynthHost, Rynth's side. It is not in a release yet: build it from the `rynthhost`
+branches of [RynthCore](https://github.com/tombohar/RynthCore/tree/rynthhost) and
+[RynthSuite](https://github.com/tombohar/RynthSuite/tree/rynthhost), cloned side by side. RynthSuite's
+branch has RynthAi's Meta, Loot Editor and Nav windows; RynthCore's `docs/HOST.md` says more. The
+plugins are x64 managed builds (RynthNav is needed for Patrol and Hunt):
 
 ```powershell
-rynth-host --plugin <folder>\RynthAi\RynthCore.Plugin.RynthAi.dll
+git clone -b rynthhost https://github.com/tombohar/RynthCore.git
+git clone -b rynthhost https://github.com/tombohar/RynthSuite.git
+$x64 = '-p:PublishAot=false', '-p:NativeLib=', '-p:SelfContained=false', '-p:PlatformTarget=x64',
+       '-p:RuntimeIdentifier=win-x64', '-p:Platforms=x64', '-p:GenerateRuntimeConfigurationFiles=false'
+dotnet publish RynthSuite\Plugins\RynthCore.Plugin.RynthAi\RynthCore.Plugin.RynthAi.csproj -c Release @x64 -o plugins\RynthAi
+dotnet publish RynthSuite\Plugins\RynthCore.Plugin.RynthNav\RynthCore.Plugin.RynthNav.csproj -c Release @x64 -o plugins\RynthNav
+dotnet publish RynthCore\src\RynthCore.Adapter.Cli -c Release -o rynth-host
+rynth-host\rynth-host --plugin plugins\RynthNav\RynthCore.Plugin.RynthNav.dll --plugin plugins\RynthAi\RynthCore.Plugin.RynthAi.dll
 ```
 
 Start it before logging the character in.
