@@ -106,6 +106,10 @@ rynth-host\rynth-host --plugin plugins\RynthNav\RynthCore.Plugin.RynthNav.dll --
 
 Start it before logging the character in.
 
+The rest of the suite (RynthChat, RynthDefective, RynthInventory, RynthLua, RynthNet, RynthOracle,
+RynthSort, RynthTracker, RynthVision) is built the same way and passed with `--optional-plugin`: it runs
+only for a client that names it in HELLO's `plugins` (see [Optional plugins](SPEC.md#optional-plugins-proposed-05)).
+
 ## Why the list is short
 
 RynthCore's headless host already runs RynthAi without the retail client. Its plugin
