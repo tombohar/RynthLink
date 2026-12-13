@@ -14,6 +14,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -310,15 +311,23 @@ public sealed class LinkClient : IDisposable
     /// <summary>What this Rynth can do beyond the basics (HELLO_ACK's "features"); empty until <see cref="Ready"/>.</summary>
     public IReadOnlyCollection<string> Features => _features;
 
+    /// <summary>The plugins Rynth runs for this client (HELLO_ACK's "plugins", 0.5); empty until <see cref="Ready"/> or from an older Rynth.</summary>
+    public IReadOnlyList<string> Plugins { get; private set; } = Array.Empty<string>();
+
+    /// <summary>The plugins this Rynth would also run if asked for them by name (HELLO_ACK's "optionalPlugins", 0.5).</summary>
+    public IReadOnlyList<string> OptionalPlugins { get; private set; } = Array.Empty<string>();
+
     /// <summary>True when this client announced "replay" and this Rynth accepts replays: see <see cref="ReplayBegin"/>.</summary>
     public bool CanReplay => Ready && _capabilities.Contains(Frames.FeatureReplay) && _features.Contains(Frames.FeatureReplay);
 
     /// <summary>
     /// Connects to the Rynth that wrote <paramref name="discoveryPath"/> (null = the usual place)
-    /// and says hello. Throws if there is none.
+    /// and says hello. Throws if there is none. <paramref name="plugins"/>: the optional plugins to run
+    /// for this client, by name (0.5; see <see cref="OptionalPlugins"/>); null or empty = only the ones
+    /// Rynth always runs.
     /// </summary>
     public static LinkClient Connect(IRynthClient client, string clientName, string account, string datFolder,
-        IEnumerable<string> capabilities, string? discoveryPath = null)
+        IEnumerable<string> capabilities, string? discoveryPath = null, IEnumerable<string>? plugins = null)
     {
         using JsonDocument found = JsonDocument.Parse(File.ReadAllText(discoveryPath ?? Frames.DefaultDiscoveryPath));
         int port = found.RootElement.GetProperty("port").GetInt32();
@@ -356,11 +365,23 @@ public sealed class LinkClient : IDisposable
                 json.WriteStringValue(capability);
             }
             json.WriteEndArray();
+            string[] wanted = plugins?.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray() ?? Array.Empty<string>();
+            if (wanted.Length > 0)
+            {
+                json.WriteStartArray("plugins");
+                foreach (string plugin in wanted) json.WriteStringValue(plugin);
+                json.WriteEndArray();
+            }
             json.WriteEndObject();
         }
         connection._link.Send(Frames.Hello, buffer.ToArray());
         return connection;
     }
+
+    private static string[] Names(JsonElement o, string name)
+        => o.TryGetProperty(name, out JsonElement list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() ?? "" : "").Where(n => n.Length > 0).ToArray()
+            : Array.Empty<string>();
 
     // ── client to Rynth ─────────────────────────────────────────────────────
 
@@ -552,6 +573,9 @@ public sealed class LinkClient : IDisposable
                     if (ack.RootElement.TryGetProperty("features", out JsonElement features) && features.ValueKind == JsonValueKind.Array)
                         foreach (JsonElement f in features.EnumerateArray())
                             if (f.GetString() is { Length: > 0 } feature) _features.Add(feature);
+                    // "plugins" and "optionalPlugins" are optional too: a Rynth from before 0.5 doesn't send them.
+                    Plugins = Names(ack.RootElement, "plugins");
+                    OptionalPlugins = Names(ack.RootElement, "optionalPlugins");
                     Ready = true;
                 }
                 break;

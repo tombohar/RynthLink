@@ -1,4 +1,4 @@
-# RynthLink protocol, version 1 (draft 0.4)
+# RynthLink protocol, version 1 (draft 0.5)
 
 Implemented by `rynth-host` (RynthHost, Rynth's side) and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
@@ -8,6 +8,10 @@ results, and a written session lifecycle. Rynth's side of the first two is built
 offline (`rynth-host`, and the client files in `clients/`); no client has used them against a
 live server yet. Both are optional and gated by a capability, so the protocol number stays 1
 and a client that ignores them works as in 0.3.
+
+Draft 0.5 adds **optional plugins** (see Optional plugins, marked **Proposed 0.5**): Rynth always runs its
+bot (RynthAi and RynthNav), and the rest of the Rynth suite runs only for a client that asks for it by name.
+A client that asks for nothing works as in 0.4.
 
 ## Roles
 
@@ -62,6 +66,9 @@ One connection per game session. Several clients on one PC means one connection 
 - **account:** the account name, never the password. Plugins see it as the account name.
 - **datDir:** where the client's dat files are, for spells, terrain and walls. Rynth opens
   them for reading, so the client must not hold them exclusively.
+- **plugins** (optional, proposed 0.5): the optional plugins to run for this character, by
+  name, for example `["RynthSort","RynthTracker"]`. Leave it out for only the ones Rynth always
+  runs. See Optional plugins.
 - **SERVER_MESSAGE:** after decryption and reassembly, in the order the server meant,
   copied **before** the client handles it, including ones the client ignores. Send them
   all from the start of the session, character list included.
@@ -79,7 +86,7 @@ One connection per game session. Several clients on one PC means one connection 
 
 | Type | Name | Body | Capability |
 |---|---|---|---|
-| `0x81` | HELLO_ACK | JSON: `protocol`, `commandPrefixes`, `features` (proposed 0.4) | required |
+| `0x81` | HELLO_ACK | JSON: `protocol`, `commandPrefixes`, `features` (proposed 0.4), `plugins` and `optionalPlugins` (proposed 0.5) | required |
 | `0x82` | SEND_ACTION | `u32 actionType`, payload | required |
 | `0x83` | PRINT | `u32 chatType`, UTF-8 text | required |
 | `0x84` | SEND_ACTION_TRACKED | `u32 id`, `u32 actionType`, payload (proposed 0.4) | `action_results` |
@@ -257,6 +264,29 @@ Lets the client say "I didn't start that", which Rynth otherwise can't see.
 - A client may skip results for actions it doesn't track. Rynth never waits for one.
 - The client may turn the action type and payload into its own typed operations. The payload
   layout is the server's.
+
+## Optional plugins (proposed 0.5)
+
+Rynth is a suite: RynthAi and RynthNav (the bot) and further plugins such as RynthSort, RynthTracker,
+RynthInventory or RynthLua. Rynth always runs the bot; every other plugin runs only for a client that asks
+for it. Whoever makes the client decides what it offers (for example per server), so no server gets a plugin
+its client didn't ask for.
+
+- The client lists the plugins it wants in HELLO's `plugins`. Names are matched in any case.
+- HELLO_ACK's `plugins` lists what runs for this client, the always-run ones included. `optionalPlugins` lists
+  what this Rynth could also run if asked, so a client can offer its players a choice.
+- A plugin that needs something from the client runs only when the client lists that capability. Rynth
+  leaves it out otherwise and logs why. RynthVision, for example, needs world markers (see Planned), so no
+  client gets it yet.
+- A name this Rynth doesn't have is ignored and logged.
+- The choice is made at HELLO and holds for the connection. To change it, connect again.
+
+```json
+{"protocol":1, "token":"...", "client":"ExampleClient 0.5", "account":"name", "datDir":"C:\\...",
+ "capabilities":["move","jump","ui"], "plugins":["RynthSort","RynthTracker"]}
+```
+
+A Rynth from before 0.5 ignores `plugins` and runs the same plugins for every client.
 
 ## What stays the client's job
 

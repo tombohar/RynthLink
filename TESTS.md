@@ -64,3 +64,10 @@ the tests that ship with Rynth.
 | # | Do | Pass when |
 |---|---|---|
 | 30 | Cast and use items by hand while Rynth runs | Rynth keeps going, no stall |
+
+## Optional plugins (proposed 0.5; Rynth's side is built, no client has tried it live)
+
+| # | Do | Pass when |
+|---|---|---|
+| 31 | Connect without `plugins` | HELLO_ACK's `plugins` lists only the bot; `optionalPlugins` lists what you could ask for |
+| 32 | Connect with `plugins` naming one of `optionalPlugins` | It is in HELLO_ACK's `plugins` and answers its commands |

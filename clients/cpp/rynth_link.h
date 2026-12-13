@@ -146,13 +146,18 @@ public:
 
     /// Connects and says hello. False (see Error()) when there is no Rynth to connect to.
     /// Connect before the character enters the world. Never pass a password.
+    /// plugins: the optional plugins to run for this client, by name (0.5; see OptionalPlugins());
+    /// empty = only the ones Rynth always runs.
     bool Connect(const std::string& clientName, const std::string& account, const std::string& datFolder,
-                 const std::vector<std::string>& capabilities, std::filesystem::path discovery = {}) {
+                 const std::vector<std::string>& capabilities, std::filesystem::path discovery = {},
+                 const std::vector<std::string>& plugins = {}) {
         Close("reconnecting");
         ready_ = false;
         replaying_ = false;
         capabilities_.assign(capabilities.begin(), capabilities.end());
         features_.clear();
+        plugins_.clear();
+        optionalPlugins_.clear();
         prefixes_.clear();
         in_.clear();
         out_.clear();
@@ -195,7 +200,13 @@ public:
                             ",\"client\":" + Quoted(clientName) + ",\"account\":" + Quoted(account) +
                             ",\"datDir\":" + Quoted(datFolder) + ",\"capabilities\":[";
         for (size_t i = 0; i < capabilities.size(); i++) hello += (i ? "," : "") + Quoted(capabilities[i]);
-        hello += "]}";
+        hello += "]";
+        if (!plugins.empty()) {
+            hello += ",\"plugins\":[";
+            for (size_t i = 0; i < plugins.size(); i++) hello += (i ? "," : "") + Quoted(plugins[i]);
+            hello += "]";
+        }
+        hello += "}";
         Send(frames::Hello, hello.data(), hello.size());
         return Connected();
     }
@@ -215,6 +226,10 @@ public:
     bool HasFeature(const std::string& name) const { return Has(features_, name); }
     /// True when you offered "replay" and this Rynth accepts replays: see ReplayBegin().
     bool CanReplay() const { return ready_ && Has(capabilities_, "replay") && Has(features_, "replay"); }
+    /// The plugins Rynth runs for this client (HELLO_ACK's "plugins", 0.5); empty until Ready() or from an older Rynth.
+    const std::vector<std::string>& Plugins() const { return plugins_; }
+    /// The plugins this Rynth would also run if you asked for them by name (HELLO_ACK's "optionalPlugins", 0.5).
+    const std::vector<std::string>& OptionalPlugins() const { return optionalPlugins_; }
 
     // ── client to Rynth ──────────────────────────────────────────────────────
 
@@ -369,7 +384,7 @@ private:
     SOCKET socket_ = INVALID_SOCKET;
     bool started_ = false, ready_ = false, autoRun_ = false, replaying_ = false;
     std::set<uint32_t> held_;
-    std::vector<std::string> prefixes_, capabilities_, features_;
+    std::vector<std::string> prefixes_, capabilities_, features_, plugins_, optionalPlugins_;
     std::vector<uint8_t> in_, out_, input_;
     std::string error_;
 
@@ -527,6 +542,9 @@ private:
                 prefixes_ = Strings(ValueAfter(json, "\"commandPrefixes\""), 64);
                 // "features" is optional: a Rynth from before 0.4 doesn't send it.
                 features_ = Strings(ValueAfter(json, "\"features\""), 32);
+                // "plugins" and "optionalPlugins" are optional too: a Rynth from before 0.5 doesn't send them.
+                plugins_ = Strings(ValueAfter(json, "\"plugins\""), 64);
+                optionalPlugins_ = Strings(ValueAfter(json, "\"optionalPlugins\""), 64);
                 ready_ = true;
                 break;
             }
