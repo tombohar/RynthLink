@@ -11,7 +11,9 @@ and a client that ignores them works as in 0.3.
 
 Draft 0.5 adds **optional plugins** (see Optional plugins, marked **Proposed 0.5**): Rynth always runs its
 bot (RynthAi and RynthNav), and the rest of the Rynth suite runs only for a client that asks for it by name.
-A client that asks for nothing works as in 0.4.
+A client that asks for nothing works as in 0.4. It also adds **shapes in the world** (capability `draw3d`,
+marked **Proposed 0.5**): Rynth sends the lines, rings and triangles its plugins draw in the world (route lines,
+RynthVision's overlay) and the client sends its camera.
 
 ## Roles
 
@@ -57,6 +59,7 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x0A` | REPLAY_BEGIN | empty (proposed 0.4) | `replay` |
 | `0x0B` | REPLAY_END | empty (proposed 0.4) | `replay` |
 | `0x0C` | ACTION_RESULT | `u32 id`, `u8 status`, `u32 code` (proposed 0.4) | `action_results` |
+| `0x0D` | CAMERA | `u32 landblock`, `f32` x 16 view-projection, `f32 width height` (proposed 0.5) | `draw3d` |
 
 ```json
 {"protocol":1, "token":"...", "client":"ExampleClient 0.3", "account":"name",
@@ -98,6 +101,7 @@ One connection per game session. Several clients on one PC means one connection 
 | `0xA0` | SELECT | `u32 objectId` | `select` |
 | `0xB0` | UI_TEXTURE | `u64 id`, `u8 op`, then for a set `u16 w h` and RGBA bytes | `ui` |
 | `0xB1` | UI_FRAME | draw data (see Panels) | `ui` |
+| `0xC0` | DRAW3D | `u32 landblock`, `u32 count`, shapes (see Shapes in the world; proposed 0.5) | `draw3d` |
 
 Ignore a type you don't know.
 
@@ -276,10 +280,12 @@ its client didn't ask for.
 - HELLO_ACK's `plugins` lists what runs for this client, the always-run ones included. `optionalPlugins` lists
   what this Rynth could also run if asked, so a client can offer its players a choice.
 - A plugin that needs something from the client runs only when the client lists that capability. Rynth
-  leaves it out otherwise and logs why. RynthVision, for example, needs world markers (see Planned), so no
-  client gets it yet.
+  leaves it out otherwise and logs why. RynthVision, for example, needs `draw3d`.
 - A name this Rynth doesn't have is ignored and logged.
 - The choice is made at HELLO and holds for the connection. To change it, connect again.
+- The player can take a plugin away: `/rynth` lists the client's plugins, `/rynth off NAME` stops one for that
+  account at once and at later connections, `/rynth on NAME` brings it back. `commandPrefixes` includes
+  `/rynth`, so a client passes these lines on like any other Rynth command.
 
 ```json
 {"protocol":1, "token":"...", "client":"ExampleClient 0.5", "account":"name", "datDir":"C:\\...",
@@ -287,6 +293,33 @@ its client didn't ask for.
 ```
 
 A Rynth from before 0.5 ignores `plugins` and runs the same plugins for every client.
+
+## Shapes in the world (capability `draw3d`, proposed 0.5)
+
+Rynth's plugins draw in the world: RynthAi's route lines and rings, RynthVision's unclimbable slopes and
+water. A client that offers `draw3d` draws them in its own 3D scene and tells Rynth where its camera is.
+
+**Frame.** Points are in one landblock's frame, D3D axes: X east, Y up, Z north, in metres from the
+landblock's south-west corner. A landblock is written `0xXXYY0000` (XX east-west, YY north-south, a cell's
+high 16 bits); each is 192 m on a side.
+
+**DRAW3D** (Rynth to client) is everything to draw now and replaces the last one: `u32 landblock` (the
+player's, which the points are relative to; 0 when empty), `u32 count`, then `count` shapes, each `u8 kind`,
+`u32 colour` (0xAARRGGBB), then floats:
+
+| Kind | Shape | Floats |
+|---|---|---|
+| 1 | Line | `x1 y1 z1 x2 y2 z2 thickness` |
+| 2 | Ring | `x y z radius thickness height`: a flat band on the ground with a wall of that height |
+| 3 | Triangle | `x1 y1 z1 x2 y2 z2 x3 y3 z3`, filled |
+
+Rynth sends it only when the shapes change; an empty one (count 0) clears them. At most 256 rings, 512
+lines and 8192 triangles. A client that meets a kind it doesn't know stops reading that DRAW3D there.
+
+**CAMERA** (client to Rynth): `u32 landblock` (the landblock the matrix is relative to; a cell is fine),
+the view-projection matrix for row vectors (clip = [x y z 1] x M, 16 floats row by row, clip depth 0 to w),
+and the view's width and height in pixels. Send it when it changes. Rynth uses it to put its windows' labels
+over things in the world (WorldToScreen); without it those labels don't show.
 
 ## What stays the client's job
 
@@ -326,12 +359,9 @@ How 0.3 behaves, written down:
 | `own_actions` | Safer play alongside the bot |
 | `replay` | Connecting after world entry, or after a Rynth restart, without a relog (proposed 0.4) |
 | `action_results` | Rynth learns when the client won't start an action (proposed 0.4) |
+| `draw3d` | Route lines and rings in the world, RynthVision's overlay, labels over things (proposed 0.5) |
 
 Without `move` or `jump`, plugins are told those calls failed.
-
-## Planned, not designed
-
-- **World markers:** Rynth sends lines, the client draws them.
 
 ## Open questions
 

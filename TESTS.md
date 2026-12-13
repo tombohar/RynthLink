@@ -71,3 +71,6 @@ the tests that ship with Rynth.
 |---|---|---|
 | 31 | Connect without `plugins` | HELLO_ACK's `plugins` lists only the bot; `optionalPlugins` lists what you could ask for |
 | 32 | Connect with `plugins` naming one of `optionalPlugins` | It is in HELLO_ACK's `plugins` and answers its commands |
+| 33 | Type `/rynth off` and a plugin's name, then reconnect | It stops at once and isn't in HELLO_ACK's `plugins` next time; `/rynth on` brings it back |
+| 34 | Offer `draw3d`, send CAMERA, start a route with RynthAi | The route's lines and rings are drawn on the ground where they belong, also across a landblock edge |
+| 35 | Offer `draw3d` and ask for RynthVision; walk near a steep slope and water | RynthVision's slope and water overlay lines up with the terrain |

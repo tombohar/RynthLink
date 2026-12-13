@@ -31,12 +31,15 @@ public static class Frames
     // client to Rynth
     public const byte Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
         OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09,
-        ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C;
+        ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C, Camera = 0x0D;
 
     // Rynth to client
     public const byte HelloAck = 0x81, SendAction = 0x82, Print = 0x83, SendActionTracked = 0x84,
         Key = 0x90, AutoRun = 0x91, Stop = 0x92, Face = 0x93, Jump = 0x94, Select = 0xA0,
-        UiTexture = 0xB0, UiFrame = 0xB1;
+        UiTexture = 0xB0, UiFrame = 0xB1, Draw3D = 0xC0;
+
+    /// <summary>DRAW3D shape kinds (proposed 0.5, capability "draw3d").</summary>
+    public const byte ShapeLine = 1, ShapeRing = 2, ShapeTriangle = 3;
 
     /// <summary>Optional things Rynth can do, listed in HELLO_ACK's "features".</summary>
     public const string FeatureReplay = "replay", FeatureActionResults = "action_results";
@@ -220,6 +223,22 @@ public sealed class UiFrameData
     public List<UiDrawList> Lists = new();
 }
 
+/// <summary>
+/// One shape in the world (DRAW3D). Points are in <see cref="Draw3DData.Landblock"/>'s frame: X east, Y up,
+/// Z north, metres from the landblock's south-west corner.
+/// Line: x1 y1 z1 x2 y2 z2 thickness. Ring: x y z radius thickness height (a flat band with a wall of that
+/// height). Triangle: x1 y1 z1 x2 y2 z2 x3 y3 z3, filled.
+/// </summary>
+public readonly record struct Shape3D(byte Kind, uint Argb, float[] Values);
+
+/// <summary>Everything Rynth wants drawn in the world now; it replaces the last set (an empty one clears it).</summary>
+public sealed class Draw3DData
+{
+    /// <summary>The landblock the points are relative to (0xXXYY0000: XX east-west, YY north-south); 0 when empty.</summary>
+    public uint Landblock;
+    public List<Shape3D> Shapes = new();
+}
+
 /// <summary>What became of an action Rynth asked the client to send (ACTION_RESULT's status).</summary>
 public enum ActionStatus : byte
 {
@@ -280,6 +299,9 @@ public interface IRynthClient
 
     /// <summary>Only with the "ui" capability: draw this on top of the game. Keep drawing the last one until the next arrives.</summary>
     void UiFrame(UiFrameData frame) { }
+
+    /// <summary>Only with the "draw3d" capability: draw these shapes in the world, in place of the last set.</summary>
+    void Draw3D(Draw3DData shapes) { }
 }
 
 /// <summary>A client's connection to Rynth.</summary>
@@ -463,6 +485,25 @@ public sealed class LinkClient : IDisposable
         _link.Send(type, b);
     }
 
+    // ── shapes in the world (capability "draw3d") ───────────────────────────
+
+    /// <summary>
+    /// The camera, so Rynth can put its windows' markers over things in the world (WorldToScreen): the landblock
+    /// the matrix is relative to (0xXXYY0000, or the camera's cell), the view-projection matrix for row vectors
+    /// (clip = [x y z 1] x M, 16 floats row by row, D3D axes: X east, Y up, Z north, metres from that landblock's
+    /// south-west corner, clip depth 0..w) and the view's size in pixels. Send it when it changes.
+    /// </summary>
+    public void Camera(uint landblock, ReadOnlySpan<float> viewProjection, float width, float height)
+    {
+        if (viewProjection.Length != 16) throw new ArgumentException("16 floats", nameof(viewProjection));
+        Span<byte> b = stackalloc byte[4 + 64 + 8];
+        BinaryPrimitives.WriteUInt32LittleEndian(b, landblock);
+        for (int i = 0; i < 16; i++) BinaryPrimitives.WriteSingleLittleEndian(b.Slice(4 + 4 * i), viewProjection[i]);
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(68), width);
+        BinaryPrimitives.WriteSingleLittleEndian(b.Slice(72), height);
+        _link.Send(Frames.Camera, b);
+    }
+
     // ── panels (capability "ui") ────────────────────────────────────────────
 
     /// <summary>
@@ -628,6 +669,9 @@ public sealed class LinkClient : IDisposable
             case Frames.UiFrame when b.Length >= 9:
                 ParseFrame(b);
                 break;
+            case Frames.Draw3D when b.Length >= 8:
+                ParseDraw3D(b);
+                break;
         }
     }
 
@@ -643,6 +687,25 @@ public sealed class LinkClient : IDisposable
         int width = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(9)), height = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(11));
         if (width == 0 || height == 0 || b.Length - 13 < (long)width * height * 4) return;
         _client.UiTexture(id, width, height, b.Slice(13, width * height * 4));
+    }
+
+    private void ParseDraw3D(ReadOnlySpan<byte> b)
+    {
+        var d = new Draw3DData { Landblock = BinaryPrimitives.ReadUInt32LittleEndian(b) };
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(4));
+        int at = 8;
+        for (uint i = 0; i < count && at + 5 <= b.Length; i++)
+        {
+            byte kind = b[at];
+            int values = kind switch { Frames.ShapeLine => 7, Frames.ShapeRing => 6, Frames.ShapeTriangle => 9, _ => -1 };
+            if (values < 0 || at + 5 + 4 * values > b.Length) break;   // a kind this client doesn't know: the rest can't be read
+            uint argb = BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at + 1));
+            var v = new float[values];
+            for (int k = 0; k < values; k++) v[k] = BinaryPrimitives.ReadSingleLittleEndian(b.Slice(at + 5 + 4 * k));
+            d.Shapes.Add(new Shape3D(kind, argb, v));
+            at += 5 + 4 * values;
+        }
+        _client.Draw3D(d);
     }
 
     private void ParseFrame(ReadOnlySpan<byte> b)

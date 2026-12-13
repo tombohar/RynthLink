@@ -71,6 +71,21 @@ struct UiFrameData {
     std::vector<UiDrawList> lists;
 };
 
+/// One shape in the world (DRAW3D), in Draw3DData::landblock's frame: X east, Y up, Z north, metres from the
+/// landblock's south-west corner. kind 1 line: x1 y1 z1 x2 y2 z2 thickness; 2 ring: x y z radius thickness height;
+/// 3 triangle: x1 y1 z1 x2 y2 z2 x3 y3 z3 (filled).
+struct Shape3D {
+    uint8_t kind = 0;
+    uint32_t argb = 0;
+    std::vector<float> values;
+};
+
+/// Everything Rynth wants drawn in the world now; it replaces the last set (an empty one clears it).
+struct Draw3DData {
+    uint32_t landblock = 0;  // 0xXXYY0000 (XX east-west, YY north-south); 0 when empty
+    std::vector<Shape3D> shapes;
+};
+
 /// What became of an action Rynth asked you to send (ACTION_RESULT's status).
 enum class ActionStatus : uint8_t {
     Accepted = 0,      // it was sent to the server
@@ -113,6 +128,8 @@ public:
     virtual void UiTextureDestroy(uint64_t /*id*/) {}
     /// Only with the "ui" capability: draw this on top of the game; keep drawing the last one until the next arrives.
     virtual void UiFrame(const UiFrameData& /*frame*/) {}
+    /// Only with the "draw3d" capability: draw these shapes in the world, in place of the last set.
+    virtual void Draw3D(const Draw3DData& /*shapes*/) {}
 };
 
 namespace frames {
@@ -120,10 +137,11 @@ constexpr int Protocol = 1;
 constexpr uint32_t MaxLength = 16u * 1024 * 1024;
 constexpr uint8_t Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
                   OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09,
-                  ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C;
+                  ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C, Camera = 0x0D;
 constexpr uint8_t HelloAck = 0x81, SendAction = 0x82, Print = 0x83, SendActionTracked = 0x84,
                   Key = 0x90, AutoRun = 0x91, Stop = 0x92, Face = 0x93, Jump = 0x94, Select = 0xA0,
-                  UiTexture = 0xB0, UiFrame = 0xB1;
+                  UiTexture = 0xB0, UiFrame = 0xB1, Draw3D = 0xC0;
+constexpr uint8_t ShapeLine = 1, ShapeRing = 2, ShapeTriangle = 3;
 constexpr uint8_t InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
 }  // namespace frames
 
@@ -291,6 +309,21 @@ public:
         if (!replaying_) return;
         replaying_ = false;
         Send(frames::ReplayEnd, nullptr, 0);
+    }
+
+    // ── shapes in the world (capability "draw3d") ────────────────────────────
+
+    /// The camera, so Rynth can put labels over things in the world: the landblock the matrix is relative to
+    /// (0xXXYY0000, or the camera's cell), the view-projection matrix for row vectors (clip = [x y z 1] x M,
+    /// 16 floats row by row; D3D axes X east, Y up, Z north, metres from that landblock's south-west corner;
+    /// clip depth 0..w) and the view's size in pixels. Send it when it changes.
+    void Camera(uint32_t landblock, const float (&viewProjection)[16], float width, float height) {
+        uint8_t b[4 + 64 + 8];
+        std::memcpy(b, &landblock, 4);
+        std::memcpy(b + 4, viewProjection, 64);
+        std::memcpy(b + 68, &width, 4);
+        std::memcpy(b + 72, &height, 4);
+        Send(frames::Camera, b, sizeof(b));
     }
 
     // ── panels (capability "ui") ─────────────────────────────────────────────
@@ -491,6 +524,26 @@ private:
         client_.UiTexture(id, width, height, b + 13);
     }
 
+    void ParseDraw3D(const uint8_t* b, size_t n) {
+        if (n < 8) return;
+        Draw3DData d;
+        d.landblock = U32(b);
+        uint32_t count = U32(b + 4);
+        size_t at = 8;
+        for (uint32_t i = 0; i < count && at + 5 <= n; i++) {
+            uint8_t kind = b[at];
+            size_t values = kind == frames::ShapeLine ? 7 : kind == frames::ShapeRing ? 6 : kind == frames::ShapeTriangle ? 9 : 0;
+            if (values == 0 || at + 5 + 4 * values > n) break;  // a kind this client doesn't know: the rest can't be read
+            Shape3D shape;
+            shape.kind = kind;
+            shape.argb = U32(b + at + 1);
+            for (size_t k = 0; k < values; k++) shape.values.push_back(F32(b + at + 5 + 4 * k));
+            d.shapes.push_back(std::move(shape));
+            at += 5 + 4 * values;
+        }
+        client_.Draw3D(d);
+    }
+
     void ParseFrame(const uint8_t* b, size_t n) {
         if (n < 9) return;
         UiFrameData frame;
@@ -598,6 +651,9 @@ private:
                 break;
             case frames::UiFrame:
                 ParseFrame(b, n);
+                break;
+            case frames::Draw3D:
+                ParseDraw3D(b, n);
                 break;
             default:
                 break;  // a newer Rynth: ignore what we don't know
