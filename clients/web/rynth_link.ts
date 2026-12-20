@@ -47,6 +47,8 @@ export interface RynthLinkOptions {
   client: string;
   /** The account name, never the password. A function is read when the link connects, for a client that learns it at login. */
   account: string | (() => string);
+  /** Where the game's dat files are, when the page knows (a browser usually doesn't: the bridge's `--dat-dir` fills it in). */
+  datDir?: string;
   /** Capabilities from SPEC.md. `move` is added automatically when the key callbacks are given. */
   capabilities?: string[];
   /** Optional plugins to ask for, by name (SPEC.md, Optional plugins). */
@@ -290,6 +292,7 @@ export class RynthLink {
       account: typeof this.o.account === 'function' ? this.o.account() : this.o.account,
       capabilities: [...caps],
     };
+    if (this.o.datDir) hello.datDir = this.o.datDir;
     if (this.o.plugins?.length) hello.plugins = this.o.plugins;
     this.sendNow(Frame.Hello, new TextEncoder().encode(JSON.stringify(hello)));
   }

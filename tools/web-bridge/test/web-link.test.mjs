@@ -235,3 +235,34 @@ test('client_chat and body_state: sent only when offered AND Rynth lists them; r
   assert.equal(r.host.seen.clientChat.length + r.host.seen.bodyStates.length, 0);
   link.close(); await r.done();
 });
+
+test('movement: KEY, FACE and AUTORUN reach the client, and closing the link releases what Rynth held', async () => {
+  const r = await rig(); const calls = { actions: [], prints: [] };
+  const moves = [];
+  const link = newLink(r, calls, {
+    key: (motion, down, run) => moves.push(['key', motion, down, run]), autorun: (on) => moves.push(['autorun', on]),
+    face: (deg) => moves.push(['face', deg]), stop: () => moves.push(['stop']),
+  });
+  link.connect(); await until(() => link.ready);
+  assert.ok(r.host.seen.hellos[0].capabilities.includes('move'), 'move is offered once the key callbacks are given');
+  assert.ok(link.tryCommand('/ra walk'));
+  await until(() => moves.length === 3);
+  assert.deepEqual(moves, [['key', 0x45000005, true, true], ['face', 90], ['autorun', true]]);
+  link.close();
+  // closing lets go of the held key, ends autorun and stops
+  assert.deepEqual(moves.slice(3), [['key', 0x45000005, false, false], ['autorun', false], ['stop']]);
+  await r.done();
+});
+
+test('datDir: the bridge fills it in when the page sent none, and leaves the page\'s own', async () => {
+  let r = await rig({ datDir: '/games/ac/dats' }); const calls = { actions: [], prints: [] };
+  let link = newLink(r, calls);
+  link.connect(); await until(() => link.ready);
+  assert.equal(r.host.seen.hellos[0].datDir, '/games/ac/dats');
+  link.close(); await r.done();
+  r = await rig({ datDir: '/games/ac/dats' });
+  link = newLink(r, calls, { datDir: '/mine' });
+  link.connect(); await until(() => link.ready);
+  assert.equal(r.host.seen.hellos[0].datDir, '/mine');
+  link.close(); await r.done();
+});

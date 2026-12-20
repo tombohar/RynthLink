@@ -5,7 +5,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 
-const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, ClientChat: 0x0E, BodyState: 0x0F, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84 };
+const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, ClientChat: 0x0E, BodyState: 0x0F, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84, Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93 };
 
 function frame(type, body) {
   const f = Buffer.alloc(5 + body.length);
@@ -50,6 +50,13 @@ export function startMockHost({ linkJson, token = 'tok-' + Math.random().toStrin
         else if (type === T.ServerTime) seen.times.push(body.readDoubleLE(0));
         else if (type === T.Command) {
           const line = body.toString('utf8'); seen.commands.push(line);
+          if (line.trim() === '/ra walk') {   // a made-up command that moves the body, to test the 0x90-0x93 frames
+            const k = Buffer.alloc(6); k.writeUInt32LE(0x45000005, 0); k[4] = 1; k[5] = 1;
+            sock.write(frame(T.Key, k));
+            const f = Buffer.alloc(4); f.writeFloatLE(90, 0); sock.write(frame(T.Face, f));
+            sock.write(frame(T.AutoRun, Buffer.from([1])));
+            return;
+          }
           const text = line.trim() === '/ra help' ? 'RynthAi: commands: /ra start, /ra stop' : `Rynth: no plugin took ${line}`;
           const p = Buffer.alloc(4 + Buffer.byteLength(text)); p.writeUInt32LE(1, 0); p.write(text, 4);
           sock.write(frame(T.Print, p));

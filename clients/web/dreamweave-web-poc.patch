@@ -1,5 +1,5 @@
 diff --git a/packages/renderer/src/main.ts b/packages/renderer/src/main.ts
-index bb8e4f7..d43f68c 100644
+index bb8e4f7..707c903 100644
 --- a/packages/renderer/src/main.ts
 +++ b/packages/renderer/src/main.ts
 @@ -147,7 +147,8 @@ import { rangedSpeechInRange } from './chat/RangedSpeechGate.js';
@@ -12,7 +12,7 @@ index bb8e4f7..d43f68c 100644
  import { autoSortWieldOptions, runWearStep, wearReplaceRefusal } from './dreamweave/inventory/equipReplace.js';
  import { diagnosticsOn, reporterMode } from './dreamweave/diagnostics.js';
  import { DW_DIAG_BUILD } from './dreamweave/diagBuild.js';
-@@ -10243,6 +10244,23 @@ async function main() {
+@@ -10243,6 +10244,33 @@ async function main() {
    });
    // Only the session end here; the response goes through the 'message' case below.
    aceConnection.on((e) => { if (e.type === 'disconnected') commandList.onEvent(e as { type: string }); });
@@ -29,6 +29,16 @@ index bb8e4f7..d43f68c 100644
 +        account: () => aceAccount,
 +        print: (text, chatType) => gameUI.addSystemMessage(text, chatColorFor(chatType as ChatMessageType), chatType as ChatMessageType),
 +        clientName: `${edition() === 'dreamweave' ? 'DreamWeave' : 'webAC'} Web`,
++        // The same controller entry points the agent API drives (AgentApi host: key, setYaw, stopMovingAction).
++        movement: {
++          keyDown: (code) => cameraController.simulateKeyDown(code, 'agent'),
++          keyUp: (code) => cameraController.simulateKeyUp(code, 'agent'),
++          autoRun: () => cameraController.autoRun,
++          toggleAutoRun: () => cameraController.toggleAutoRun('synthetic_autorun'),
++          stopMoving: () => cameraController.stopMoving('agent'),
++          setYaw: (yaw) => { cameraController.clearYawSteer(); cameraController.playerYaw = yaw; cameraController.cameraYawOffset = 0; },
++          runIsDefault: () => cameraController.runIsDefault,
++        },
 +        onState: (state, detail) => console.log(`[Rynth] link ${state}${detail ? ` (${detail})` : ''}`),
 +      });
 +    }
@@ -36,7 +46,7 @@ index bb8e4f7..d43f68c 100644
    if (autoPlayAllowed()) {
      // The engage range of what is wielded now (melee 8 m, a launcher's 0.9 x its range, a caster's 0.9 x its spell's); a launcher
      // not appraised yet is asked for, quietly, and meanwhile has the server's default range, never melee's (engage.ts createEngageRange).
-@@ -10391,6 +10409,7 @@ async function main() {
+@@ -10391,6 +10419,7 @@ async function main() {
      movementSync.onMoveToStateSent = () => { portalCheckMoveSent = true; portalUseReporter?.movementSent(); };
      // BUG.portal-rim-brush-telemetry — the path the server sweeps the player along (where it can collide with a portal).
      movementSync.onPositionSent = (f) => portalUseReporter?.positionSent(serverFramePoint(f.cellId, f.x, f.y, f.z));
@@ -44,7 +54,7 @@ index bb8e4f7..d43f68c 100644
      // BUG.stale-surface-cell-sent — a position about to name a building room the body is nowhere near went out
      // with the land cell instead: drop the room (the per-frame scan finds the real one) and report it once per
      // cell (ErrorReporter dedupes repeats into a count and caps the page's reports), so prod shows a recurrence.
-@@ -16721,6 +16740,7 @@ async function main() {
+@@ -16721,6 +16750,7 @@ async function main() {
      // DreamWeave chat command suggestions: the active command table, and the server's list when it has answered.
      commandList.installCallbacks(gameUI.callbacks, () => retailCommands.entries());
      gameUI.callbacks.onChatSend = (message: string) => {
@@ -75,10 +85,10 @@ index 003e989..a6b044c 100644
      try { cb({ cellId: fields.landblockId >>> 0, x: fields.x, y: fields.y, z: fields.z }); } catch { /* telemetry only */ }
 diff --git a/packages/renderer/src/rynthlink/rynthLinkTap.ts b/packages/renderer/src/rynthlink/rynthLinkTap.ts
 new file mode 100644
-index 0000000..7bd75a4
+index 0000000..5a98fb3
 --- /dev/null
 +++ b/packages/renderer/src/rynthlink/rynthLinkTap.ts
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,186 @@
 +/**
 + * RynthLink proof of concept: the glue between this client and a Rynth bridge (https://github.com/tombohar/RynthLink).
 + *
@@ -87,7 +97,9 @@ index 0000000..7bd75a4
 + *  - sends Rynth the player's position and the server clock;
 + *  - passes chat lines whose first word Rynth listed (/ra, /rynth) to Rynth instead of the server;
 + *  - does what Rynth asks: send this game action (through the client's own sequence counter and queue), print a line.
-+ * No movement, no windows: Rynth is told those calls failed (RynthLink's capability model).
++ *  - moves the body when Rynth holds a key, turns autorun on or off, stops, or faces a heading, through the same
++ *    controller entry points the player's keys use (`MovementHost`); no jump yet.
++ * No windows: Rynth is told those calls failed (RynthLink's capability model).
 + *
 + * It is automation, so it is OFF unless the build's automation switch allows it (`allowed`, main.ts passes
 + * automationAllowed() || agentTestApiAllowed()), and it only ever connects to a loopback address: the page
@@ -129,6 +141,39 @@ index 0000000..7bd75a4
 +  return null;
 +}
 +
++/** AC's motion commands Rynth holds with KEY (SPEC.md), and the client's canonical key each one is. */
++const MOTION_KEYS: Record<number, string> = {
++  0x45000005: 'KeyW', // forward
++  0x44000007: 'KeyW', // run forward (the same key; whether it runs is the KEY frame's run byte)
++  0x45000006: 'KeyS', // backward
++  0x6500000d: 'KeyD', // turn right
++  0x6500000e: 'KeyA', // turn left
++  0x6500000f: 'KeyC', // sidestep right
++  0x65000010: 'KeyZ', // sidestep left
++};
++const MOTION_READY = 0x41000003; // "stop forward"
++const MOTION_RUN_FORWARD = 0x44000007;
++
++/** The body, as the client's camera controller lets something other than the keyboard drive it. */
++export interface MovementHost {
++  keyDown(code: string): void;
++  keyUp(code: string): void;
++  autoRun(): boolean;
++  toggleAutoRun(): void;
++  /** Stop Moving: the forward command goes to Ready, autorun ends. */
++  stopMoving(): void;
++  /** Face this heading: radians in the client's own yaw (yaw 0 faces south, yaw pi faces north, as its comments say). */
++  setYaw(yaw: number): void;
++  /** True when a bare forward key runs (Shift then walks). */
++  runIsDefault(): boolean;
++}
++
++/** SPEC.md's heading (degrees, 0 = north, clockwise) as this client's yaw (forward is (-sin yaw, -cos yaw) in (east, north)). */
++export function headingToYaw(degrees: number): number {
++  const y = (degrees * Math.PI) / 180 + Math.PI;
++  return Math.atan2(Math.sin(y), Math.cos(y));
++}
++
 +export interface RynthLinkTapOptions {
 +  url: string;
 +  /** The connection to tap; `on` is the only thing read from it before the link starts. */
@@ -142,6 +187,8 @@ index 0000000..7bd75a4
 +  /** A line in the game's chat. `chatType` is Rynth's (the game's chat type number). */
 +  print(text: string, chatType: number): void;
 +  clientName: string;
++  /** Lets Rynth move the body (the `move` capability). Left out, Rynth is told movement fails. */
++  movement?: MovementHost;
 +  onState?(state: LinkState, detail?: string): void;
 +  /** Test seam. */
 +  webSocket?: ConstructorParameters<typeof RynthLink>[0]['webSocket'];
@@ -156,7 +203,38 @@ index 0000000..7bd75a4
 +}
 +
 +export function startRynthLink(o: RynthLinkTapOptions): RynthLinkTap {
++  const mv = o.movement;
++  // Keys Rynth holds, and whether Shift was pressed for one so that it releases with it.
++  const held = new Map<number, { code: string; shift: boolean }>();
++  let moving = false; // Rynth has asked for movement since the last stop: only then does a stop send one to the server
 +  const link = new RynthLink({
++    ...(mv ? {
++      key: (motion: number, down: boolean, run: boolean) => {
++        if (motion === MOTION_READY) { if (down) { moving = true; mv.stopMoving(); } return; }
++        const code = MOTION_KEYS[motion];
++        if (!code) return; // a motion this client has no key for
++        const cur = held.get(motion);
++        if (!down) {
++          if (!cur) return;
++          held.delete(motion);
++          mv.keyUp(cur.code);
++          if (cur.shift) mv.keyUp('ShiftLeft');
++          return;
++        }
++        if (cur) return;
++        // Shift flips run and walk. Only the forward and backward keys have a pace.
++        const paced = code === 'KeyW' || code === 'KeyS';
++        const wantRun = motion === MOTION_RUN_FORWARD ? true : run;
++        const shift = paced && wantRun !== mv.runIsDefault();
++        if (shift) mv.keyDown('ShiftLeft');
++        held.set(motion, { code, shift });
++        moving = true;
++        mv.keyDown(code);
++      },
++      autorun: (on: boolean) => { if (on) moving = true; if (on !== mv.autoRun()) mv.toggleAutoRun(); },
++      stop: () => { held.clear(); if (moving) { moving = false; mv.stopMoving(); } },
++      face: (degrees: number) => mv.setYaw(headingToYaw(degrees)),
++    } : {}),
 +    url: o.url,
 +    client: o.clientName,
 +    account: () => o.account(),
@@ -199,10 +277,10 @@ index 0000000..7bd75a4
 +}
 diff --git a/packages/renderer/src/rynthlink/rynth_link.ts b/packages/renderer/src/rynthlink/rynth_link.ts
 new file mode 100644
-index 0000000..2dca011
+index 0000000..f4cd151
 --- /dev/null
 +++ b/packages/renderer/src/rynthlink/rynth_link.ts
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,359 @@
 +// ============================================================================
 +//  rynth_link.ts - the RynthLink protocol, client side, for a browser client.
 +//
@@ -252,6 +330,8 @@ index 0000000..2dca011
 +  client: string;
 +  /** The account name, never the password. A function is read when the link connects, for a client that learns it at login. */
 +  account: string | (() => string);
++  /** Where the game's dat files are, when the page knows (a browser usually doesn't: the bridge's `--dat-dir` fills it in). */
++  datDir?: string;
 +  /** Capabilities from SPEC.md. `move` is added automatically when the key callbacks are given. */
 +  capabilities?: string[];
 +  /** Optional plugins to ask for, by name (SPEC.md, Optional plugins). */
@@ -495,6 +575,7 @@ index 0000000..2dca011
 +      account: typeof this.o.account === 'function' ? this.o.account() : this.o.account,
 +      capabilities: [...caps],
 +    };
++    if (this.o.datDir) hello.datDir = this.o.datDir;
 +    if (this.o.plugins?.length) hello.plugins = this.o.plugins;
 +    this.sendNow(Frame.Hello, new TextEncoder().encode(JSON.stringify(hello)));
 +  }
@@ -561,10 +642,10 @@ index 0000000..2dca011
 +}
 diff --git a/tests/verify-rynthlink-tap.ts b/tests/verify-rynthlink-tap.ts
 new file mode 100644
-index 0000000..dd4cc5b
+index 0000000..4dfffa9
 --- /dev/null
 +++ b/tests/verify-rynthlink-tap.ts
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,184 @@
 +/**
 + * RynthLink proof of concept: the tap that copies server messages to Rynth and does what Rynth asks.
 + * Uses the real @ac/network serializer, so the bytes Rynth gets are checked against what the connection decodes.
@@ -572,7 +653,7 @@ index 0000000..dd4cc5b
 +import { describe, it, expect } from 'vitest';
 +import { deserializeMessage, serializeGameAction, GameMessageGroup, BinaryWriter } from '@ac/network';
 +import type { ConnectionEvent } from '@ac/network';
-+import { rawServerMessage, rynthLinkUrl, startRynthLink } from '../packages/renderer/src/rynthlink/rynthLinkTap';
++import { headingToYaw, rawServerMessage, rynthLinkUrl, startRynthLink, type MovementHost } from '../packages/renderer/src/rynthlink/rynthLinkTap';
 +
 +/** A WebSocket stand-in that is the Rynth side: it answers HELLO with an ack and records what it is sent. */
 +class FakeSocket {
@@ -593,19 +674,27 @@ index 0000000..dd4cc5b
 +  close(): void { this.readyState = 3; this.onclose?.({}); }
 +}
 +
-+function rig() {
++function rig(withMovement = false, runIsDefault = true) {
 +  const listeners: Array<(e: ConnectionEvent) => void> = [];
 +  const sent: Array<{ bytes: Uint8Array; queue?: GameMessageGroup }> = [];
 +  const printed: Array<[string, number]> = [];
 +  let seq = 100;
++  const calls: string[] = [];
++  let auto = false;
++  const movement: MovementHost = {
++    keyDown: (c) => calls.push(`down ${c}`), keyUp: (c) => calls.push(`up ${c}`),
++    autoRun: () => auto, toggleAutoRun: () => { auto = !auto; calls.push(`autorun ${auto}`); },
++    stopMoving: () => calls.push('stop'), setYaw: (y) => calls.push(`yaw ${y.toFixed(4)}`), runIsDefault: () => runIsDefault,
++  };
 +  const tap = startRynthLink({
++    ...(withMovement ? { movement } : {}),
 +    url: 'ws://127.0.0.1:9191',
 +    connection: { on: (l) => { listeners.push(l); }, sendMessage: (bytes, queue) => { sent.push({ bytes, queue }); } },
 +    nextActionSequence: () => ++seq, account: () => 'acct', print: (t, c) => printed.push([t, c]), clientName: 'test',
 +    webSocket: FakeSocket as never,
 +  });
 +  const emit = (e: ConnectionEvent) => listeners.forEach((l) => l(e));
-+  return { tap, emit, sent, printed };
++  return { tap, emit, sent, printed, calls };
 +}
 +
 +describe('rynthLinkUrl', () => {
@@ -673,5 +762,71 @@ index 0000000..dd4cc5b
 +    expect(tap.chatLine('/ra help')).toBe(true);
 +    expect(tap.chatLine('hello')).toBe(false);
 +    expect(new TextDecoder().decode(FakeSocket.last.frames.at(-1)!.body)).toBe('/ra help');
++  });
++});
++
++/** A KEY frame: u32 motion, u8 down, u8 run. */
++const keyFrame = (motion: number, down: boolean, run: boolean): Uint8Array => {
++  const b = new Uint8Array(6); new DataView(b.buffer).setUint32(0, motion, true); b[4] = down ? 1 : 0; b[5] = run ? 1 : 0; return b;
++};
++const helloCaps = (): string[] => JSON.parse(new TextDecoder().decode(FakeSocket.last.frames[0]!.body)).capabilities ?? [];
++
++describe('movement', () => {
++  it('offers move only when the client can move', async () => {
++    const a = rig(false); a.emit({ type: 'connected' }); await Promise.resolve();
++    expect(helloCaps()).not.toContain('move');
++    const b = rig(true); b.emit({ type: 'connected' }); await Promise.resolve();
++    expect(helloCaps()).toContain('move');
++  });
++
++  it('holds and releases the client\'s own keys for Rynth\'s KEY frames', async () => {
++    const { emit, calls } = rig(true); emit({ type: 'connected' }); await Promise.resolve();
++    const r = FakeSocket.last;
++    r.reply(0x90, keyFrame(0x45000005, true, true));    // forward, running (the default): no Shift
++    r.reply(0x90, keyFrame(0x6500000d, true, false));   // turn right
++    r.reply(0x90, keyFrame(0x45000005, false, true));
++    r.reply(0x90, keyFrame(0x6500000d, false, false));
++    expect(calls).toEqual(['down KeyW', 'down KeyD', 'up KeyW', 'up KeyD']);
++  });
++
++  it('walks by holding Shift when run is the default, and runs by holding it when walk is', async () => {
++    const a = rig(true, true); a.emit({ type: 'connected' }); await Promise.resolve();
++    FakeSocket.last.reply(0x90, keyFrame(0x45000005, true, false));
++    FakeSocket.last.reply(0x90, keyFrame(0x45000005, false, false));
++    expect(a.calls).toEqual(['down ShiftLeft', 'down KeyW', 'up KeyW', 'up ShiftLeft']);
++    const b = rig(true, false); b.emit({ type: 'connected' }); await Promise.resolve();
++    FakeSocket.last.reply(0x90, keyFrame(0x44000007, true, true));
++    expect(b.calls).toEqual(['down ShiftLeft', 'down KeyW']);
++  });
++
++  it('autorun, stop and face, and releases what it holds when the link closes', async () => {
++    const { emit, calls } = rig(true); emit({ type: 'connected' }); await Promise.resolve();
++    const r = FakeSocket.last;
++    r.reply(0x91, Uint8Array.of(1)); r.reply(0x91, Uint8Array.of(1));      // a second ON changes nothing
++    expect(calls).toEqual(['autorun true']);
++    const f = new Uint8Array(4); new DataView(f.buffer).setFloat32(0, 90, true);
++    r.reply(0x93, f);
++    expect(calls.at(-1)).toBe(`yaw ${headingToYaw(90).toFixed(4)}`);
++    r.reply(0x90, keyFrame(0x45000006, true, false));
++    r.reply(0x92, new Uint8Array(0));                                      // STOP
++    expect(calls.slice(-6)).toEqual(['down ShiftLeft', 'down KeyS', 'up KeyS', 'up ShiftLeft', 'autorun false', 'stop']);
++    expect(calls).toContain('stop');
++    calls.length = 0;
++    r.reply(0x90, keyFrame(0x45000005, true, true));
++    emit({ type: 'disconnected' });
++    expect(calls).toEqual(['down KeyW', 'up KeyW', 'stop']);
++  });
++
++  it('sends no stop to the server when Rynth never moved anything', async () => {
++    const { emit, calls } = rig(true); emit({ type: 'connected' }); await Promise.resolve();
++    emit({ type: 'disconnected' });
++    expect(calls).toEqual([]);
++  });
++
++  it('turns a heading (0 north, clockwise) into the client yaw (pi faces north)', () => {
++    expect(headingToYaw(0)).toBeCloseTo(Math.PI, 6);
++    // east: forward is (-sin yaw, -cos yaw) in (east, north) and must be (1, 0)
++    const y = headingToYaw(90);
++    expect(-Math.sin(y)).toBeCloseTo(1, 6); expect(-Math.cos(y)).toBeCloseTo(0, 6);
 +  });
 +});

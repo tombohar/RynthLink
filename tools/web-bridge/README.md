@@ -5,10 +5,10 @@ MIT. Needs Node 22+; `npm install` once for the `ws` package.
 
 | File | What |
 |---|---|
-| `bridge.mjs` | WebSocket to TCP, in front of an unmodified `rynth-host`. Adds the token from `link.json`, so the page never sees it, and refuses pages not on its `--origin` list. `--record FILE` writes every frame to a file. |
+| `bridge.mjs` | WebSocket to TCP, in front of an unmodified `rynth-host`. Adds the token from `link.json`, so the page never sees it, and refuses pages not on its `--origin` list. `--record FILE` writes every frame to a file. `--dat-dir PATH` fills in HELLO's `datDir` when the page sent none (a page can't know where the dats are; Rynth reads spells, terrain and walls from there). |
 | `replay.mjs` | Plays a recording's client side into a running `rynth-host` and checks that Rynth answers with the same frames. |
 | `real-host-run.mjs` | Drives a real `rynth-host` through the bridge with the web link client and a hand-built player (no game, no server), and prints what Rynth says and asks for. Run `npm test` once first (it builds `.build/`). |
-| `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 10 tests). It is not Rynth. |
+| `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 12 tests). It is not Rynth. |
 
 ```bash
 node bridge.mjs --origin http://localhost:3000 --record session.jsonl   # play once with the real client
@@ -65,6 +65,25 @@ Needs, none of them in this repo: the game's three dat files (the web client's o
 check each against `pins.ts`, and never read past the archive's game-client entry), a MariaDB, the ACE world database,
 and `ln -s <dats> dat` in the web client. Do not commit screenshots from the run: they show the game's art.
 
-Not shown: movement (the client offers no `move`), the `ui` windows, a second player, a long session (the longest was
+Not shown in that first run: movement (added afterwards, next section), the `ui` windows, a second player, a long session (the longest was
 about a minute), and the recording replaying against a live-derived session (the recording here spans several link
 sessions, and `replay.mjs` plays one).
+
+### Movement, live
+
+With the movement glue in (the client offers `move`) and the bridge started with `--dat-dir`, Rynth walked the
+character: a four-point `Once` route (a 2-yard square, written by hand as `NavProfiles/walk.nav` in RynthAi's suite
+folder) was loaded with `/ra nav load walk`, then `/ra start` and `/ra nav restart` (navigation is off until the
+route is restarted). The host's own log shows RynthAi's Nav turning to headings and holding autorun, then
+`arrived at [0] ... advance [0]->[1]` through `[3]` and `Once route complete (4 pts)`; the page's position moved a
+few metres while it ran (`clients/web/live-move.cjs`).
+
+Two things that look like faults and are not: `/ra dunnav*` (dungeon navigation) answers `Cell dat not loaded -
+raycast system must be initialized first` under `rynth-host` today, so the route was hand-made; and the
+`/ra nav` route stays off until `/ra nav restart` (the host's log says `enableNav=False` until then).
+
+The heading convention is checked by that run: RynthAi's Nav turns with `TurnToHeading`, which `rynth-host` sends as
+`FACE` (read in RynthCore's `RemoteSession.cs`; the run's own recording was lost, so the frames were not counted), and
+the character then autoran to each point and arrived within 0.6 to 1.4 yd, which it could not do facing the wrong way.
+
+Still not shown: `JUMP`, movement across a teleport, and a route longer than a few seconds.

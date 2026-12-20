@@ -42,7 +42,7 @@ export function defaultLinkJson() {
 }
 
 /**
- * @param {{host?:string, port?:number, origins:string[], allowNoOrigin?:boolean, linkJson?:string,
+ * @param {{host?:string, port?:number, origins:string[], allowNoOrigin?:boolean, linkJson?:string, datDir?:string,
  *          log?:(s:string)=>void}} o
  * @returns {Promise<{port:number, close():Promise<void>}>}
  */
@@ -93,6 +93,9 @@ export function startBridge(o) {
       let link;
       try { link = JSON.parse(fs.readFileSync(linkJson, 'utf8')); } catch { log(`no Rynth: cannot read ${linkJson}`); ws.close(1013, 'rynth not running'); return; }
       hello.token = link.token;
+      // A page can't know where the game's dat files are; the person running the bridge can, so it fills in datDir
+      // when the page sent none (Rynth reads spells, terrain and walls from there).
+      if (o.datDir && !hello.datDir) hello.datDir = o.datDir;
       const body = Buffer.from(JSON.stringify(hello), 'utf8');
       const first = Buffer.alloc(5 + body.length);
       first.writeUInt32LE(1 + body.length, 0); first[4] = HELLO; body.copy(first, 5);
@@ -136,7 +139,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     else if (a === '--link-json') opt.linkJson = args[++i];
     else if (a === '--allow-no-origin') opt.allowNoOrigin = true;
     else if (a === '--record') opt.record = args[++i];
-    else { console.error(`usage: bridge.mjs --origin https://your.client [--origin ...] [--port 9191] [--link-json PATH] [--record FILE]`); process.exit(2); }
+    else if (a === '--dat-dir') opt.datDir = args[++i];
+    else { console.error(`usage: bridge.mjs --origin https://your.client [--origin ...] [--port 9191] [--link-json PATH] [--dat-dir PATH] [--record FILE]`); process.exit(2); }
   }
   if (!opt.origins.length) { console.error('give at least one --origin (the page that may connect), e.g. --origin http://localhost:3000'); process.exit(2); }
   const b = await startBridge({ ...opt, log: (s) => console.log(`[rynth-ws-bridge] ${s}`) });
