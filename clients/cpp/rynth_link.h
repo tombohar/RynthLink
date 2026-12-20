@@ -92,6 +92,7 @@ enum class ActionStatus : uint8_t {
     Busy = 1,          // you won't start it now
     Refused = 2,       // it can't be done: no such item, out of range and the like
     FailedToSend = 3,  // you tried and couldn't send it
+    Pending = 255,     // never on the wire: "I don't know yet". Answer later with Link::ActionResult (proposed 0.6)
 };
 
 /// What a client does when Rynth asks. Movement is only asked for if you offered
@@ -109,6 +110,13 @@ public:
         SendAction(actionType, payload, length);
         code = 0;
         return ActionStatus::Accepted;
+    }
+    /// Like SendActionTracked, with Rynth's number for the action. Override this one to answer later: queue the
+    /// action, return ActionStatus::Pending, and when you know call Link::ActionResult with this `id`. Rynth
+    /// forgets an id after it has numbered 256 more actions, so answer promptly (proposed 0.6). The default
+    /// answers at once, through SendActionTracked.
+    virtual ActionStatus SendActionTrackedId(uint32_t /*id*/, uint32_t actionType, const uint8_t* payload, size_t length, uint32_t& code) {
+        return SendActionTracked(actionType, payload, length, code);
     }
     /// Show a line in the chat window (not sent to the server).
     virtual void Print(uint32_t chatType, const std::string& text) = 0;
@@ -286,6 +294,18 @@ public:
         std::memcpy(b.data(), &actionType, 4);
         if (length) std::memcpy(b.data() + 4, payload, length);
         Send(frames::OwnAction, b.data(), b.size());
+    }
+
+    /// What became of the action Rynth numbered `id` (capability "action_results"). Called for you when
+    /// SendActionTrackedId returns a status; call it yourself for one that returned ActionStatus::Pending,
+    /// once you know. Does nothing for Pending.
+    void ActionResult(uint32_t id, ActionStatus status, uint32_t code = 0) {
+        if (status == ActionStatus::Pending) return;
+        uint8_t result[9];
+        std::memcpy(result, &id, 4);
+        result[4] = static_cast<uint8_t>(status);
+        std::memcpy(result + 5, &code, 4);
+        Send(frames::ActionResult, result, sizeof(result));
     }
 
     /// The player selected something.
@@ -607,12 +627,9 @@ private:
             case frames::SendActionTracked:
                 if (n >= 8) {
                     uint32_t code = 0;
-                    const ActionStatus status = client_.SendActionTracked(U32(b + 4), b + 8, n - 8, code);
-                    uint8_t result[9];
-                    std::memcpy(result, b, 4);   // the id, as Rynth numbered it
-                    result[4] = static_cast<uint8_t>(status);
-                    std::memcpy(result + 5, &code, 4);
-                    Send(frames::ActionResult, result, sizeof(result));
+                    const uint32_t id = U32(b);   // as Rynth numbered it
+                    const ActionStatus status = client_.SendActionTrackedId(id, U32(b + 4), b + 8, n - 8, code);
+                    ActionResult(id, status, code);
                 }
                 break;
             case frames::Print:

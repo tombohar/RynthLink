@@ -250,6 +250,12 @@ public enum ActionStatus : byte
     Refused = 2,
     /// <summary>The client tried and couldn't send it.</summary>
     FailedToSend = 3,
+    /// <summary>
+    /// Never on the wire. Returned from <see cref="IRynthClient.SendActionTracked(uint, uint, ReadOnlySpan{byte}, out uint)"/>
+    /// to say "I don't know yet": nothing is sent now, and the client answers later with
+    /// <see cref="LinkClient.ActionResult"/> and the same id (proposed 0.6).
+    /// </summary>
+    Pending = 255,
 }
 
 /// <summary>
@@ -273,6 +279,15 @@ public interface IRynthClient
         code = 0;
         return ActionStatus.Accepted;
     }
+
+    /// <summary>
+    /// Like <see cref="SendActionTracked(uint, ReadOnlySpan{byte}, out uint)"/>, with Rynth's number for the action.
+    /// Override this one to answer later: queue the action, return <see cref="ActionStatus.Pending"/>, and when
+    /// you know call <see cref="LinkClient.ActionResult"/> with this <paramref name="id"/>. Rynth forgets an id
+    /// after it has numbered 256 more actions, so answer promptly (proposed 0.6). The default answers at once.
+    /// </summary>
+    ActionStatus SendActionTracked(uint id, uint actionType, ReadOnlySpan<byte> payload, out uint code)
+        => SendActionTracked(actionType, payload, out code);
 
     /// <summary>Show a line in the chat window (not sent to the server).</summary>
     void Print(uint chatType, string text);
@@ -453,6 +468,22 @@ public sealed class LinkClient : IDisposable
 
     public void Selection(uint objectId) => SendU32(Frames.Selection, objectId);
 
+    /// <summary>
+    /// What became of the action Rynth numbered <paramref name="id"/> (capability "action_results"). Called for you
+    /// when <see cref="IRynthClient.SendActionTracked(uint, uint, ReadOnlySpan{byte}, out uint)"/> returns a status;
+    /// call it yourself for one that returned <see cref="ActionStatus.Pending"/>, once you know. Does nothing for
+    /// <see cref="ActionStatus.Pending"/>.
+    /// </summary>
+    public void ActionResult(uint id, ActionStatus status, uint code = 0)
+    {
+        if (status == ActionStatus.Pending) return;
+        Span<byte> result = stackalloc byte[9];
+        BinaryPrimitives.WriteUInt32LittleEndian(result, id);
+        result[4] = (byte)status;
+        BinaryPrimitives.WriteUInt32LittleEndian(result.Slice(5), code);
+        _link.Send(Frames.ActionResult, result);
+    }
+
     // ── late attach (capability "replay") ───────────────────────────────────
 
     /// <summary>
@@ -626,12 +657,8 @@ public sealed class LinkClient : IDisposable
             case Frames.SendActionTracked when b.Length >= 8:
             {
                 uint id = BinaryPrimitives.ReadUInt32LittleEndian(b);
-                ActionStatus status = _client.SendActionTracked(BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(4)), b.Slice(8), out uint code);
-                Span<byte> result = stackalloc byte[9];
-                BinaryPrimitives.WriteUInt32LittleEndian(result, id);
-                result[4] = (byte)status;
-                BinaryPrimitives.WriteUInt32LittleEndian(result.Slice(5), code);
-                _link.Send(Frames.ActionResult, result);
+                ActionStatus status = _client.SendActionTracked(id, BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(4)), b.Slice(8), out uint code);
+                if (status != ActionStatus.Pending) ActionResult(id, status, code);
                 break;
             }
             case Frames.Print when b.Length >= 4:

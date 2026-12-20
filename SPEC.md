@@ -1,4 +1,4 @@
-# RynthLink protocol, version 1 (draft 0.5)
+# RynthLink protocol, version 1 (draft 0.6)
 
 Implemented by `rynth-host` (RynthHost, Rynth's side) and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
@@ -15,6 +15,13 @@ A client that asks for nothing works as in 0.4. It also adds **shapes in the wor
 marked **Proposed 0.5**): Rynth sends the lines, rings and triangles its plugins draw in the world (route lines,
 RynthVision's overlay) and the client sends its camera.
 
+Draft 0.6 changes no frame. It writes down what a second, independent link client (the Dereth Network's
+`rynth-dereth-bridge`, which vendors `RynthLinkClient.cs`) had to work out for itself, checked against
+`rynth-host`'s source (RynthCore `rynthhost` 4a4c79a): the form `SERVER_MESSAGE` must have, what a client does
+when it doesn't know the account yet, which actions are the player's own, how a client answers an action later,
+what a replay should keep, two action types the table was missing, and what a slow renderer may skip. Marked
+**Proposed 0.6** where it adds behaviour. The C# and C++ client files get the matching `ActionResult` call.
+
 ## Roles
 
 - **Client:** the game. It owns the server connection, login, movement and drawing.
@@ -30,6 +37,11 @@ One connection per game session. Several clients on one PC means one connection 
   removes it when it stops.
 - A frame is `u32 length`, `u8 type`, body. Length counts the type and body.
   Integers and floats are little-endian. Largest frame: 16 MiB.
+- A client that cannot open a TCP socket (a browser) sends the same frames over a WebSocket, one binary
+  message per chunk of the stream, to a bridge on `127.0.0.1` that forwards them to Rynth. The bridge adds the
+  token and checks the page's `Origin`: see `clients/web` and `tools/web-bridge`. Nothing else changes.
+- Neither side may queue without bound: the client files close the connection when more than 32 MiB is waiting
+  to be sent, and a client that falls behind reading should do the same, then treat it as a lost connection.
 - The first frame must be `HELLO` with the token, within 5 seconds and under 64 KiB.
   Otherwise Rynth closes the connection.
 - Connect before the character enters the world. Connected later, Rynth has missed the
@@ -66,7 +78,12 @@ One connection per game session. Several clients on one PC means one connection 
  "datDir":"C:\\...", "capabilities":["move","jump","select","own_actions"]}
 ```
 
-- **account:** the account name, never the password. Plugins see it as the account name.
+- **account:** the account name, never the password. Plugins see it as the account name, and Rynth keys a
+  player's `/rynth off NAME` choices by it. It is optional: without one Rynth uses the name `adapter`, so every
+  such client shares one set of choices. HELLO cannot be sent again, so a client that learns the account at
+  login (a web client, a launcher) connects once it knows it, still before the character enters the world,
+  keeps the messages it has seen meanwhile, and sends them after HELLO. Waiting a bounded time (the other
+  bridge waits up to 60 s) and then going without is fine (proposed 0.6).
 - **datDir:** where the client's dat files are, for spells, terrain and walls. Rynth opens
   them for reading, so the client must not hold them exclusively.
 - **plugins** (optional, proposed 0.5): the optional plugins to run for this character, by
@@ -74,7 +91,14 @@ One connection per game session. Several clients on one PC means one connection 
   runs. See Optional plugins.
 - **SERVER_MESSAGE:** after decryption and reassembly, in the order the server meant,
   copied **before** the client handles it, including ones the client ignores. Send them
-  all from the start of the session, character list included.
+  all from the start of the session, character list included. **Form (proposed 0.6):** exactly what the server
+  sent, and Rynth needs a game event in its ordered envelope: `u32 0xF7B0`, `u32 object` (the player),
+  `u32 sequence`, `u32 event type`, then the event's bytes. A client whose own message feed hands over an event
+  without the envelope (the other bridge's feed does for the player description, event `0x0013`) wraps it
+  itself: `0xF7B0`, the player's id, a sequence of 0 (`rynth-host` reads the sequence and uses it for nothing),
+  then the event type and bytes. Messages of their own, `0xF000` and above and a few below (the property,
+  skill, attribute and vital updates, speech and emotes, stack sizes, removals), are not events and are sent
+  as they are. Never send something the client composed.
 - **POSE:** the position the client already reports to the server, plus a ground flag.
   Send at least 10 times a second while it changes, and once a second when it doesn't.
 - **SERVER_TIME:** at each clock sync, or about once a second. It comes in the packet
@@ -83,7 +107,11 @@ One connection per game session. Several clients on one PC means one connection 
   not send those to the server. Neither does Rynth: it prints a notice if no plugin
   takes one.
 - **OWN_ACTION:** actions the client sends for the player. Without these, Rynth can
-  miscount whether the character is busy.
+  miscount whether the character is busy. **Not the ones Rynth asked for (proposed 0.6):** when the client
+  sends an action because of `SEND_ACTION` or `SEND_ACTION_TRACKED`, it must not also report it as
+  `OWN_ACTION`, or Rynth counts it twice. A client that sees every action it sends in one place keeps, per
+  kind of action, a count of the ones it was asked for and owes, takes one off when it sees that kind go out,
+  forgets any older than about 15 s (a refused or unsent one never goes out), and reports only the rest.
 
 ## Rynth to client
 
@@ -135,6 +163,10 @@ with a new draft of this spec, so a client may refuse any other (with `action_re
 refused). Movement, jumps, position and login never come this way: they are the `KEY` to
 `JUMP` frames, or the client's own business.
 
+That makes 24. Vendor, trade and skill-training actions are not sent yet (RynthHost has those plugin calls
+empty, see Open questions); when it sends them they get types here first. The other bridge's `GameActions.cs`
+already reads several, and is a ready starting point for their payloads.
+
 Numbers are little-endian. `str` is the game's string: a `u16` length, the Latin-1 bytes,
 then zero bytes until the length field and text together fill a multiple of 4 bytes.
 
@@ -145,6 +177,7 @@ then zero bytes until the length field and text together fill a multiple of 4 by
 | `0x0015` | Talk (local chat or an @command) | `str text` |
 | `0x0019` | Put item in container | `u32 item`, `u32 container`, `i32 placement` |
 | `0x001A` | Get and wield | `u32 item`, `u32 equipMask` |
+| `0x001B` | Drop item (proposed 0.6: `rynth-host` sends it, the table missed it) | `u32 item` |
 | `0x0035` | Use with target | `u32 source`, `u32 target` |
 | `0x0036` | Use | `u32 object` |
 | `0x0048` | Cast, untargeted | `u32 spell` |
@@ -152,6 +185,7 @@ then zero bytes until the length field and text together fill a multiple of 4 by
 | `0x0053` | Change combat mode | `u32 mode` (1 peace, 2 melee, 4 missile, 8 magic) |
 | `0x0054` | Merge stacks | `u32 from`, `u32 to`, `i32 amount` |
 | `0x0055` | Split stack to container | `u32 stack`, `u32 container`, `i32 placement`, `i32 amount` |
+| `0x0063` | Teleport to lifestone (proposed 0.6: as above) | empty |
 | `0x005D` | Tell | `str message`, `str targetName` |
 | `0x00C8` | Identify (appraise) | `u32 object` |
 | `0x00CD` | Give | `u32 target`, `u32 item`, `i32 amount` |
@@ -202,7 +236,8 @@ frame that uses it. Draw with bilinear filtering, clamped, and alpha blending
   `u32 indexOffset`, `u32 elementCount`. Draw `elementCount` indices starting at
   `indexOffset`, adding `vertexOffset` to each, with the clip as a scissor.
 - A frame equal to the last one is not sent: keep drawing the previous one. Frames come
-  at most about 30 times a second.
+  at most about 30 times a second. Each frame is complete, so a renderer that falls behind draws only the
+  newest and skips the ones between (proposed 0.6). Never skip a `UI_TEXTURE`: those are changes, not pictures.
 
 Toggle it from the client however it likes (the AC:Unreal client uses `/rui`). Rynth's own
 windows are opened with Rynth's own commands, for example `/ra remote show`, and from a
@@ -246,6 +281,13 @@ Rynth rebuilds its state instead of asking for a relog.
 - Without `replay`, behaviour is as in 0.3: a late connection asks for a relog.
 - Each client that wants this keeps its own log. Rynth can't: it only sees messages from
   the moment it connects.
+- **A strategy that works (proposed 0.6; the other bridge's `History.cs`):** the character list (`0xF658`) starts
+  a session, so clear the log when it arrives; keep every message after it in order, except that an object's
+  position update (`0xF748`) replaces that object's earlier one; give the log a byte bound (that bridge: 64 MiB)
+  and when it passes the bound drop the log and take the relog fallback until the next login. Replay again
+  whenever Rynth is reached with the character in the world: not only on the first connection, but after
+  `rynth-host` restarts, since each connection has its own state. It keeps chat too, which costs space and
+  nothing else, since Rynth delivers no events between the markers.
 
 ## Action results (capability `action_results`, proposed 0.4)
 
@@ -260,6 +302,12 @@ Lets the client say "I didn't start that", which Rynth otherwise can't see.
 - **code:** an AC error code if one fits, otherwise 0.
 - The server's own answer (use done, error) still arrives as a `SERVER_MESSAGE`. A result is
   only the client's own outcome.
+- **Answering later (proposed 0.6):** the client may take as long as it needs, and answer with `ACTION_RESULT`
+  for the same `id` after its own call has returned, for an action it queued and could not start. Rynth
+  forgets an id once it has numbered 256 more actions, so answer promptly. The client files return
+  `ActionStatus.Pending` from `SendActionTracked(id, ...)` (C#) or `SendActionTrackedId` (C++) to send nothing
+  yet, and later call `ActionResult(id, status, code)`. Without this a client whose action failed after it
+  was queued could not say so.
 - A plugin's call returns as soon as the action is handed over, so a busy, refused or failed
   result reaches Rynth a moment later. Rynth then takes back the busy count it added for a use
   or a cast, since no use-done will come for it, and records the code as the last error, as if
@@ -366,7 +414,8 @@ Without `move` or `jump`, plugins are told those calls failed.
 ## Open questions
 
 1. `replay` (see Late attach) is built on Rynth's side, but no client has sent a real history
-   yet. Whether the guidance on what to keep is enough will show when one does.
+   yet. The other bridge keeps a history by the strategy above, but nobody has run it against `rynth-host`
+   either, so whether the guidance is enough will still show when one does.
 2. How do clients react to actions they didn't start, such as pending item moves?
 
 Some RynthAi features don't work in a linked client yet, for reasons on Rynth's side rather
@@ -374,3 +423,9 @@ than in this protocol: about 34 plugin functions RynthAi calls are still empty i
 (first count, including vendor, trade and world markers), and RynthAi still reads the retail
 client's memory for the fellowship and the game clock. That is RynthHost's work; a client
 maker has nothing to do for it.
+3. What does `thickness` in a DRAW3D line or ring mean: the full width, or half of it? SPEC.md doesn't say and
+   renderers may read it differently.
+4. The other design's host offers things this protocol has no frame for: the client's own chat lines (so Rynth
+   sees the client's refusals), whether the character's body is busy with a motion, what the player clicked
+   in the world, the game's pages and shortcuts, the radar's place, world light, and each window's rectangle.
+   Each could be an optional capability. None is specified until `rynth-host` would use it.

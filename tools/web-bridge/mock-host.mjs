@@ -5,7 +5,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 
-const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, HelloAck: 0x81, SendAction: 0x82, Print: 0x83 };
+const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84 };
 
 function frame(type, body) {
   const f = Buffer.alloc(5 + body.length);
@@ -14,9 +14,9 @@ function frame(type, body) {
 }
 
 export function startMockHost({ linkJson, token = 'tok-' + Math.random().toString(36).slice(2) }) {
-  const seen = { hellos: [], serverMessages: [], poses: [], times: [], commands: [], badToken: 0 };
+  const seen = { hellos: [], serverMessages: [], poses: [], times: [], commands: [], results: [], badToken: 0 };
   const srv = net.createServer((sock) => {
-    let rx = Buffer.alloc(0), helloOk = false;
+    let rx = Buffer.alloc(0), helloOk = false, tracked = false, nextId = 0;
     sock.on('data', (d) => {
       rx = Buffer.concat([rx, d]);
       while (rx.length >= 4) {
@@ -28,8 +28,8 @@ export function startMockHost({ linkJson, token = 'tok-' + Math.random().toStrin
           if (type !== T.Hello) { sock.destroy(); return; }
           const h = JSON.parse(body.toString('utf8'));
           if (h.token !== token) { seen.badToken++; sock.destroy(); return; }
-          helloOk = true; seen.hellos.push(h);
-          sock.write(frame(T.HelloAck, Buffer.from(JSON.stringify({ protocol: 1, commandPrefixes: ['/ra', '/rynth'], features: [], plugins: ['RynthAi'], optionalPlugins: [] }))));
+          helloOk = true; seen.hellos.push(h); tracked = (h.capabilities ?? []).includes('action_results');
+          sock.write(frame(T.HelloAck, Buffer.from(JSON.stringify({ protocol: 1, commandPrefixes: ['/ra', '/rynth'], features: ['action_results'], plugins: ['RynthAi'], optionalPlugins: [] }))));
           continue;
         }
         if (type === T.ServerMessage) {
@@ -37,10 +37,14 @@ export function startMockHost({ linkJson, token = 'tok-' + Math.random().toStrin
           if (copy.length >= 4 && copy.readUInt32LE(0) === 0xF746) {          // PlayerCreate: the character is in the world
             const p = Buffer.alloc(4 + 'Rynth: character in world'.length); p.writeUInt32LE(1, 0); p.write('Rynth: character in world', 4);
             sock.write(frame(T.Print, p));
-            const a = Buffer.alloc(8); a.writeUInt32LE(0x00C8, 0); a.writeUInt32LE(0x50000001, 4);   // Identify object 0x50000001
-            sock.write(frame(T.SendAction, a));
+            // Identify object 0x50000001; numbered (SEND_ACTION_TRACKED) when the client offered action_results, as Rynth does.
+            const a = Buffer.alloc(tracked ? 12 : 8); let o = 0;
+            if (tracked) { a.writeUInt32LE(++nextId, 0); o = 4; }
+            a.writeUInt32LE(0x00C8, o); a.writeUInt32LE(0x50000001, o + 4);
+            sock.write(frame(tracked ? T.SendActionTracked : T.SendAction, a));
           }
-        } else if (type === T.Pose) seen.poses.push(Buffer.from(body));
+        } else if (type === T.ActionResult) seen.results.push({ id: body.readUInt32LE(0), status: body[4], code: body.readUInt32LE(5) });
+        else if (type === T.Pose) seen.poses.push(Buffer.from(body));
         else if (type === T.ServerTime) seen.times.push(body.readDoubleLE(0));
         else if (type === T.Command) {
           const line = body.toString('utf8'); seen.commands.push(line);

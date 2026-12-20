@@ -45,10 +45,10 @@ DreamWeave's owner has agreed to ship. The DreamWeave CSP's `connect-src` would 
 
 ## Tested
 
-- `cd tools/web-bridge && npm test`: 6 tests. The link client talks over a real WebSocket to the real bridge,
+- `cd tools/web-bridge && npm test`: 8 tests. The link client talks over a real WebSocket to the real bridge,
   which talks over TCP to the stand-in host. Covers the token being filled in by the bridge (and not taken from
   the page), messages queued before the socket opens arriving in order and after HELLO, pose, clock,
-  commands, a wrong or missing `Origin` being refused, and no Rynth running.
+  commands, a wrong or missing `Origin` being refused, no Rynth running, and action results answered at once or later.
 - In the web client: `tests/verify-rynthlink-tap.ts` (6 tests) checks the rebuilt wire bytes against the real
   serializer, that an action Rynth asks for goes out with the client's own sequence number and queue, and that
   `/ra` lines go to Rynth. `tsc --noEmit` over the whole client is clean with the patch.
@@ -57,7 +57,7 @@ DreamWeave's owner has agreed to ship. The DreamWeave CSP's `connect-src` would 
 
 - **Never run against a real `rynth-host`, or a live game.** The first real run will say whether the
   assumptions below hold.
-- No movement (`KEY`, jump), no `ui` windows, no `replay`, no `action_results`. Rynth is told movement fails.
+- No movement (`KEY`, jump), no `ui` windows, no `replay`. The link client can answer actions with `action_results` (including answering later), but the web client's glue doesn't use it yet. Rynth is told movement fails.
   Buffing, vitals, fighting and looting in reach are the "required frames only" tier of SPEC.md.
 - POSE reports `onGround = 1` always, and sends the position the client sends the server (about once a second
   while standing still), under the spec's 10 a second while moving.

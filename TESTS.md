@@ -74,3 +74,18 @@ the tests that ship with Rynth.
 | 33 | Type `/rynth off` and a plugin's name, then reconnect | It stops at once and isn't in HELLO_ACK's `plugins` next time; `/rynth on` brings it back |
 | 34 | Offer `draw3d`, send CAMERA, start a route with RynthAi | The route's lines and rings are drawn on the ground where they belong, also across a landblock edge |
 | 35 | Offer `draw3d` and ask for RynthVision; walk near a steep slope and water | RynthVision's slope and water overlay lines up with the terrain |
+
+## Added in draft 0.6 (written from a second client's experience; not run live)
+
+| # | Do | Pass when |
+|---|---|---|
+| 36 | With `own_actions`, let Rynth cast a spell, then cast one by hand | Rynth gets one `OWN_ACTION` (the hand cast), not two |
+| 37 | With `action_results`, queue an action Rynth asked for and fail it after the call returned (`Pending`, then `ActionResult`) | Rynth gets the refusal, and the call that asked fails soon after |
+| 38 | Connect before the account name is known, then log in | `HELLO` carries the account (or none after a bounded wait), and the session's first messages still arrived |
+| 39 | Feed an event the client's own stream gives without its `0xF7B0` envelope | Rynth sees it as the same event as one the server sent whole |
+| 40 | Reload or restart the client mid-session, and restart `rynth-host` mid-session | With `replay`, Rynth rebuilds the world each time and no relog is asked for |
+
+A stronger test than a checklist is a recording: log each tick's server messages and a digest of what Rynth
+believes (objects, vitals, inventory), play the messages into the link client with no game, and compare the
+digests between runs. The other bridge's `Recording.cs`, `ReplayHost.cs` and `Compare.cs` do this; RynthLink has
+no such harness yet.

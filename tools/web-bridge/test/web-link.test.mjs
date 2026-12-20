@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startBridge } from '../bridge.mjs';
 import { startMockHost } from '../mock-host.mjs';
-import { RynthLink } from '../.build/rynth_link.js';
+import { RynthLink, ActionStatus } from '../.build/rynth_link.js';
 
 const ORIGIN = 'https://client.example';
 const until = async (f, ms = 3000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 10)); } };
@@ -120,4 +120,48 @@ test('a wrong token is not accepted by Rynth (bridge cannot be tricked into usin
   assert.equal(r.host.seen.hellos[0].token, r.host.token);
   assert.equal(r.host.seen.badToken, 0);
   ws.close(); await r.done();
+});
+
+const playerCreate = Uint8Array.from([0x46, 0xF7, 0, 0, 9, 9]);   // 0xF746
+
+test('action_results: a refusal is reported at once, and a pending action can be answered later', async () => {
+  for (const mode of ['now', 'later']) {
+    const r = await rig(); const calls = { actions: [], prints: [] }; const asked = [];
+    const link = newLink(r, calls, {
+      sendActionTracked: (id, type, payload) => {
+        asked.push({ id, type });
+        return mode === 'now' ? { status: ActionStatus.Refused, code: 0x0457 } : { status: ActionStatus.Pending };
+      },
+    });
+    link.connect(); await until(() => link.ready);
+    assert.ok(r.host.seen.hellos[0].capabilities.includes('action_results'), 'offered the capability');
+    link.serverMessage(playerCreate);
+    await until(() => asked.length === 1);
+    assert.equal(asked[0].type, 0x00C8);
+    if (mode === 'now') {
+      await until(() => r.host.seen.results.length === 1);
+      assert.deepEqual(r.host.seen.results[0], { id: asked[0].id, status: ActionStatus.Refused, code: 0x0457 });
+    } else {
+      await new Promise((res) => setTimeout(res, 100));
+      assert.equal(r.host.seen.results.length, 0, 'Pending sends nothing');
+      link.actionResult(asked[0].id, ActionStatus.Busy, 0);
+      await until(() => r.host.seen.results.length === 1);
+      assert.deepEqual(r.host.seen.results[0], { id: asked[0].id, status: ActionStatus.Busy, code: 0 });
+      link.actionResult(99, ActionStatus.Pending);   // never on the wire
+      await new Promise((res) => setTimeout(res, 50));
+      assert.equal(r.host.seen.results.length, 1);
+    }
+    assert.equal(calls.actions.length, 0, 'the plain sendAction is not used when the client tracks');
+    link.close(); await r.done();
+  }
+});
+
+test('without sendActionTracked the link does not offer action_results and still acts', async () => {
+  const r = await rig(); const calls = { actions: [], prints: [] };
+  const link = newLink(r, calls);
+  link.connect(); await until(() => link.ready);
+  assert.ok(!r.host.seen.hellos[0].capabilities.includes('action_results'));
+  link.serverMessage(playerCreate);
+  await until(() => calls.actions.length === 1);
+  link.close(); await r.done();
 });

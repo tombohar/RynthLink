@@ -199,10 +199,10 @@ index 0000000..7bd75a4
 +}
 diff --git a/packages/renderer/src/rynthlink/rynth_link.ts b/packages/renderer/src/rynthlink/rynth_link.ts
 new file mode 100644
-index 0000000..9981c3a
+index 0000000..6870082
 --- /dev/null
 +++ b/packages/renderer/src/rynthlink/rynth_link.ts
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,330 @@
 +// ============================================================================
 +//  rynth_link.ts - the RynthLink protocol, client side, for a browser client.
 +//
@@ -239,6 +239,10 @@ index 0000000..9981c3a
 +  Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94, Select: 0xa0,
 +} as const;
 +
++/** What became of an action Rynth asked for (ACTION_RESULT's status). `Pending` is never sent: see sendActionTracked. */
++export const ActionStatus = { Accepted: 0, Busy: 1, Refused: 2, FailedToSend: 3, Pending: 255 } as const;
++export type ActionStatusValue = (typeof ActionStatus)[keyof typeof ActionStatus];
++
 +export type LinkState = 'idle' | 'connecting' | 'open' | 'ready' | 'closed';
 +
 +export interface RynthLinkOptions {
@@ -254,6 +258,13 @@ index 0000000..9981c3a
 +  plugins?: string[];
 +  /** Send this game action as the player would. The client numbers it with its own sequence. */
 +  sendAction(actionType: number, payload: Uint8Array): void;
++  /**
++   * Optional, and it makes the link offer `action_results`: like sendAction, but say what became of the action.
++   * Return a status now, or ActionStatus.Pending and call link.actionResult(id, ...) once you know (Rynth forgets
++   * an id after it has numbered 256 more actions, so be prompt). Without it, sendAction is used and Rynth is
++   * never told a refusal.
++   */
++  sendActionTracked?(id: number, actionType: number, payload: Uint8Array): { status: ActionStatusValue; code?: number };
 +  /** Show this text in the game's chat. */
 +  print(chatType: number, text: string): void;
 +  /** Optional movement: hold or release a motion command (SPEC.md KEY values). */
@@ -369,7 +380,19 @@ index 0000000..9981c3a
 +    return true;
 +  }
 +
-+  /** An action the client itself sent for the player (capability `own_actions`). */
++  /** What became of the action Rynth numbered `id` (capability `action_results`). Pending is ignored. */
++  actionResult(id: number, status: ActionStatusValue, code = 0): void {
++    if (status === ActionStatus.Pending) return;
++    const b = new Uint8Array(9);
++    const v = new DataView(b.buffer);
++    v.setUint32(0, id >>> 0, true); b[4] = status; v.setUint32(5, code >>> 0, true);
++    this.send(Frame.ActionResult, b);
++  }
++
++  /**
++   * An action the client itself sent for the player (capability `own_actions`). Do NOT report one Rynth asked for:
++   * keep a small count per action kind of the ones you were asked to send, and skip those (SPEC.md, OWN_ACTION).
++   */
 +  ownAction(actionType: number, payload: Uint8Array): void {
 +    const b = new Uint8Array(4 + payload.length);
 +    new DataView(b.buffer).setUint32(0, actionType >>> 0, true);
@@ -397,7 +420,17 @@ index 0000000..9981c3a
 +        if (body.length >= 4) this.o.sendAction(v.getUint32(0, true), body.subarray(4));
 +        break;
 +      case Frame.SendActionTracked:
-+        // Only sent when we list `action_results` and Rynth lists it too; we do neither, so this is a stray.
++        // Sent only when we list `action_results` and Rynth lists it in `features` too.
++        if (body.length >= 8) {
++          const id = v.getUint32(0, true), type = v.getUint32(4, true), payload = body.subarray(8);
++          if (this.o.sendActionTracked) {
++            const r = this.o.sendActionTracked(id, type, payload);
++            this.actionResult(id, r.status, r.code ?? 0);
++          } else {
++            this.o.sendAction(type, payload);
++            this.actionResult(id, ActionStatus.Accepted);
++          }
++        }
 +        break;
 +      case Frame.Print:
 +        if (body.length >= 4) this.o.print(v.getUint32(0, true), new TextDecoder().decode(body.subarray(4)));
@@ -428,6 +461,7 @@ index 0000000..9981c3a
 +  private sendHello(): void {
 +    const caps = new Set(this.o.capabilities ?? []);
 +    if (this.o.key) caps.add('move');
++    if (this.o.sendActionTracked) caps.add('action_results');
 +    const hello: Record<string, unknown> = {
 +      protocol: Protocol,
 +      token: '', // the bridge fills it in from link.json
