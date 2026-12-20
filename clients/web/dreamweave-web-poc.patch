@@ -1,0 +1,617 @@
+diff --git a/packages/renderer/src/main.ts b/packages/renderer/src/main.ts
+index bb8e4f7..d43f68c 100644
+--- a/packages/renderer/src/main.ts
++++ b/packages/renderer/src/main.ts
+@@ -147,7 +147,8 @@ import { rangedSpeechInRange } from './chat/RangedSpeechGate.js';
+ import { PingLatencyTracker } from './network/PingLatencyTracker.js';
+ import { GameActions } from './network/GameActions.js';
+ import { pageDebugToolsEnabled, harnessDegMulPin } from './utils/debugTools.js';
+-import { autoPlayAllowed, automationAllowed, edition, equipAutoReplace, isDreamWeave, setEdition } from './dreamweave/edition.js';
++import { agentTestApiAllowed, autoPlayAllowed, automationAllowed, edition, equipAutoReplace, isDreamWeave, setEdition } from './dreamweave/edition.js';
++import { rynthLinkUrl, startRynthLink, type RynthLinkTap } from './rynthlink/rynthLinkTap.js';
+ import { autoSortWieldOptions, runWearStep, wearReplaceRefusal } from './dreamweave/inventory/equipReplace.js';
+ import { diagnosticsOn, reporterMode } from './dreamweave/diagnostics.js';
+ import { DW_DIAG_BUILD } from './dreamweave/diagBuild.js';
+@@ -10243,6 +10244,23 @@ async function main() {
+   });
+   // Only the session end here; the response goes through the 'message' case below.
+   aceConnection.on((e) => { if (e.type === 'disconnected') commandList.onEvent(e as { type: string }); });
++  // RynthLink proof of concept (?rynth=ws://127.0.0.1:PORT): the Rynth bot suite over a local bridge. Off unless an
++  // automation switch allows it; registered here, ahead of the handlers below, so Rynth sees each message first.
++  let rynthLink: RynthLinkTap | null = null;
++  {
++    const url = (automationAllowed() || agentTestApiAllowed()) ? rynthLinkUrl(window.location.search) : null;
++    if (url) {
++      rynthLink = startRynthLink({
++        url,
++        connection: aceConnection,
++        nextActionSequence: () => ++aceActionSequence,
++        account: () => aceAccount,
++        print: (text, chatType) => gameUI.addSystemMessage(text, chatColorFor(chatType as ChatMessageType), chatType as ChatMessageType),
++        clientName: `${edition() === 'dreamweave' ? 'DreamWeave' : 'webAC'} Web`,
++        onState: (state, detail) => console.log(`[Rynth] link ${state}${detail ? ` (${detail})` : ''}`),
++      });
++    }
++  }
+   if (autoPlayAllowed()) {
+     // The engage range of what is wielded now (melee 8 m, a launcher's 0.9 x its range, a caster's 0.9 x its spell's); a launcher
+     // not appraised yet is asked for, quietly, and meanwhile has the server's default range, never melee's (engage.ts createEngageRange).
+@@ -10391,6 +10409,7 @@ async function main() {
+     movementSync.onMoveToStateSent = () => { portalCheckMoveSent = true; portalUseReporter?.movementSent(); };
+     // BUG.portal-rim-brush-telemetry — the path the server sweeps the player along (where it can collide with a portal).
+     movementSync.onPositionSent = (f) => portalUseReporter?.positionSent(serverFramePoint(f.cellId, f.x, f.y, f.z));
++    if (rynthLink) movementSync.onPoseSent = (f) => rynthLink?.pose(f);
+     // BUG.stale-surface-cell-sent — a position about to name a building room the body is nowhere near went out
+     // with the land cell instead: drop the room (the per-frame scan finds the real one) and report it once per
+     // cell (ErrorReporter dedupes repeats into a count and caps the page's reports), so prod shows a recurrence.
+@@ -16721,6 +16740,7 @@ async function main() {
+     // DreamWeave chat command suggestions: the active command table, and the server's list when it has answered.
+     commandList.installCallbacks(gameUI.callbacks, () => retailCommands.entries());
+     gameUI.callbacks.onChatSend = (message: string) => {
++      if (rynthLink?.chatLine(message)) return; // RynthLink: /ra and /rynth go to Rynth, not the server
+       // AGENT.automation-panel — /automation opens the (non-retail) Automation panel where this
+       // client has one; it never enters the retail command table, so elsewhere it is retail's
+       // unknown command.
+diff --git a/packages/renderer/src/network/MovementSync.ts b/packages/renderer/src/network/MovementSync.ts
+index 003e989..a6b044c 100644
+--- a/packages/renderer/src/network/MovementSync.ts
++++ b/packages/renderer/src/network/MovementSync.ts
+@@ -665,6 +665,8 @@ export class MovementSync {
+    * consecutive ones, so their path is where it can collide (main.ts: the portal telemetry).
+    */
+   onPositionSent: ((frame: { cellId: number; x: number; y: number; z: number }) => void) | null = null;
++  /** RynthLink: every position that went out, whole (cell, origin, rotation). Null unless a Rynth link is on. */
++  onPoseSent: ((f: MovementPositionFields) => void) | null = null;
+ 
+   private sendMoveToState(state: MovementState, pos: PlayerPosition, now: number): void {
+     const motion: RawMotionStateFields = {
+@@ -778,6 +780,7 @@ export class MovementSync {
+ 
+   /** onPositionSent, guarded: a listener's throw never breaks a send. */
+   private positionWentOut(fields: MovementPositionFields): void {
++    if (this.onPoseSent) { try { this.onPoseSent(fields); } catch { /* a link must not break a send */ } }
+     const cb = this.onPositionSent;
+     if (!cb) return;
+     try { cb({ cellId: fields.landblockId >>> 0, x: fields.x, y: fields.y, z: fields.z }); } catch { /* telemetry only */ }
+diff --git a/packages/renderer/src/rynthlink/rynthLinkTap.ts b/packages/renderer/src/rynthlink/rynthLinkTap.ts
+new file mode 100644
+index 0000000..7bd75a4
+--- /dev/null
++++ b/packages/renderer/src/rynthlink/rynthLinkTap.ts
+@@ -0,0 +1,118 @@
++/**
++ * RynthLink proof of concept: the glue between this client and a Rynth bridge (https://github.com/tombohar/RynthLink).
++ *
++ * What it does, and all it does:
++ *  - copies every server message to Rynth, as the exact wire bytes, in order, BEFORE the client handles it;
++ *  - sends Rynth the player's position and the server clock;
++ *  - passes chat lines whose first word Rynth listed (/ra, /rynth) to Rynth instead of the server;
++ *  - does what Rynth asks: send this game action (through the client's own sequence counter and queue), print a line.
++ * No movement, no windows: Rynth is told those calls failed (RynthLink's capability model).
++ *
++ * It is automation, so it is OFF unless the build's automation switch allows it (`allowed`, main.ts passes
++ * automationAllowed() || agentTestApiAllowed()), and it only ever connects to a loopback address: the page
++ * hands Rynth the whole server stream, so a link naming any other host is refused.
++ */
++import { BinaryWriter, GameMessageOpcode, GameMessageGroup, serializeGameAction } from '@ac/network';
++import type { ConnectionEvent, GameActionType, GameMessage } from '@ac/network';
++import { RynthLink, type LinkState } from './rynth_link.js';
++
++/** `?rynth=ws://127.0.0.1:9191`: the bridge's address. Loopback only; anything else is null. */
++export function rynthLinkUrl(search: string): string | null {
++  const v = new URLSearchParams(search).get('rynth');
++  if (!v) return null;
++  let u: URL;
++  try { u = new URL(v); } catch { return null; }
++  if (u.protocol !== 'ws:' && u.protocol !== 'wss:') return null;
++  if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost' && u.hostname !== '[::1]') return null;
++  return u.toString();
++}
++
++/**
++ * The wire bytes of a decoded server message (opcode first), the form SPEC.md's SERVER_MESSAGE wants.
++ * deserializeMessage keeps every field, so this is byte for byte what the server sent. Null for a client-to-server
++ * message, which never comes in.
++ */
++export function rawServerMessage(msg: GameMessage): Uint8Array | null {
++  if (msg.type === 'event') {
++    const w = new BinaryWriter(16 + msg.payload.length);
++    w.writeUInt32(msg.opcode); w.writeUInt32(msg.objectGuid); w.writeUInt32(msg.sequence); w.writeUInt32(msg.eventType);
++    w.writeBytes(msg.payload);
++    return w.toBuffer();
++  }
++  if (msg.type === 'direct') {
++    const w = new BinaryWriter(4 + msg.payload.length);
++    w.writeUInt32(msg.opcode);
++    w.writeBytes(msg.payload);
++    return w.toBuffer();
++  }
++  return null;
++}
++
++export interface RynthLinkTapOptions {
++  url: string;
++  /** The connection to tap; `on` is the only thing read from it before the link starts. */
++  connection: {
++    on(l: (e: ConnectionEvent) => void): void;
++    sendMessage(bytes: Uint8Array, queue?: GameMessageGroup): void;
++  };
++  /** The client's action counter: increments and returns (main.ts `++aceActionSequence`). */
++  nextActionSequence(): number;
++  account(): string;
++  /** A line in the game's chat. `chatType` is Rynth's (the game's chat type number). */
++  print(text: string, chatType: number): void;
++  clientName: string;
++  onState?(state: LinkState, detail?: string): void;
++  /** Test seam. */
++  webSocket?: ConstructorParameters<typeof RynthLink>[0]['webSocket'];
++}
++
++export interface RynthLinkTap {
++  link: RynthLink;
++  /** A line the player typed. True when Rynth took it: the client must not send it to the server. */
++  chatLine(line: string): boolean;
++  /** A position the client sent to the server. */
++  pose(f: { landblockId: number; x: number; y: number; z: number; qw: number; qx: number; qy: number; qz: number }): void;
++}
++
++export function startRynthLink(o: RynthLinkTapOptions): RynthLinkTap {
++  const link = new RynthLink({
++    url: o.url,
++    client: o.clientName,
++    account: () => o.account(),
++    webSocket: o.webSocket,
++    onState: o.onState,
++    // Rynth's action, as the player would have sent it: this client's own sequence and the queue the UI uses.
++    sendAction: (type, payload) => {
++      o.connection.sendMessage(serializeGameAction(o.nextActionSequence(), type as GameActionType, payload), GameMessageGroup.SecureWeenieQueue);
++    },
++    print: (chatType, text) => o.print(text, chatType),
++  });
++
++  // Registered before the client's own listeners, so Rynth sees each message first. A link that was never
++  // reached (no bridge running) closes at once and the game carries on: Rynth is optional.
++  o.connection.on((e) => {
++    switch (e.type) {
++      case 'connected':
++        // The socket to the game server is open: start the link now so it gets the session from its first message.
++        link.connect();
++        break;
++      case 'message': {
++        const raw = rawServerMessage(e.data as GameMessage);
++        if (raw) link.serverMessage(raw);
++        break;
++      }
++      case 'timeSync':
++        if (typeof e.data === 'number') link.serverTime(e.data);
++        break;
++      case 'disconnected':
++        link.close();
++        break;
++    }
++  });
++
++  return {
++    link,
++    chatLine: (line) => link.tryCommand(line),
++    pose: (f) => link.pose(f.landblockId, f.x, f.y, f.z, f.qw, f.qx, f.qy, f.qz, true),
++  };
++}
+diff --git a/packages/renderer/src/rynthlink/rynth_link.ts b/packages/renderer/src/rynthlink/rynth_link.ts
+new file mode 100644
+index 0000000..9981c3a
+--- /dev/null
++++ b/packages/renderer/src/rynthlink/rynth_link.ts
+@@ -0,0 +1,296 @@
++// ============================================================================
++//  rynth_link.ts - the RynthLink protocol, client side, for a browser client.
++//
++//  MIT, like the rest of clients/. One file, no dependencies: it needs only a
++//  global WebSocket (a page, a Web Worker, or Node 22+).
++//
++//  A browser cannot open the TCP socket SPEC.md describes, so this speaks the
++//  same frames over a WebSocket to a local bridge (tools/web-bridge) that
++//  forwards them to rynth-host. The bridge also adds the token, so the page
++//  never needs link.json.
++//
++//  Use: create a RynthLink with the two required callbacks, call connect()
++//  BEFORE the character logs in, then
++//
++//    server message arrives  ->  link.serverMessage(bytes)       (before handling it)
++//    position reported       ->  link.pose(cell, x, y, z, qw, qx, qy, qz, onGround)
++//    server clock syncs      ->  link.serverTime(seconds)
++//    player types a line     ->  if (link.tryCommand(line)) don't send it
++//
++//  Required callbacks: sendAction(type, payload) and print(chatType, text).
++//  Without `move` callbacks Rynth is told movement calls failed (SPEC.md).
++// ============================================================================
++
++export const Protocol = 1;
++const MAX_FRAME = 16 * 1024 * 1024;
++
++/** Frame types, SPEC.md. */
++export const Frame = {
++  // client to Rynth
++  Hello: 0x01, ServerMessage: 0x02, Pose: 0x03, ServerTime: 0x04, Command: 0x05, OwnAction: 0x06,
++  Selection: 0x07, ReplayBegin: 0x0a, ReplayEnd: 0x0b, ActionResult: 0x0c,
++  // Rynth to client
++  HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84,
++  Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94, Select: 0xa0,
++} as const;
++
++export type LinkState = 'idle' | 'connecting' | 'open' | 'ready' | 'closed';
++
++export interface RynthLinkOptions {
++  /** The bridge, e.g. ws://127.0.0.1:9191 */
++  url: string;
++  /** Shown to the player and in Rynth's log, e.g. "DreamWeave Web 0.1". */
++  client: string;
++  /** The account name, never the password. A function is read when the link connects, for a client that learns it at login. */
++  account: string | (() => string);
++  /** Capabilities from SPEC.md. `move` is added automatically when the key callbacks are given. */
++  capabilities?: string[];
++  /** Optional plugins to ask for, by name (SPEC.md, Optional plugins). */
++  plugins?: string[];
++  /** Send this game action as the player would. The client numbers it with its own sequence. */
++  sendAction(actionType: number, payload: Uint8Array): void;
++  /** Show this text in the game's chat. */
++  print(chatType: number, text: string): void;
++  /** Optional movement: hold or release a motion command (SPEC.md KEY values). */
++  key?(motion: number, down: boolean, run: boolean): void;
++  autorun?(on: boolean): void;
++  stop?(): void;
++  face?(degrees: number): void;
++  /** Connection state changes, for a status line. */
++  onState?(state: LinkState, detail?: string): void;
++  /** Used for tests; defaults to the global WebSocket. */
++  webSocket?: new (url: string) => WebSocketLike;
++}
++
++/** The part of WebSocket this file uses. */
++export interface WebSocketLike {
++  binaryType: string;
++  readyState: number;
++  onopen: ((ev: unknown) => void) | null;
++  onmessage: ((ev: { data: unknown }) => void) | null;
++  onclose: ((ev: unknown) => void) | null;
++  onerror: ((ev: unknown) => void) | null;
++  send(data: Uint8Array): void;
++  close(): void;
++}
++
++const OPEN = 1;
++/** Server messages kept while the socket is still opening. The session's start must not be lost. */
++const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
++
++export class RynthLink {
++  state: LinkState = 'idle';
++  commandPrefixes: string[] = [];
++  features: string[] = [];
++  plugins: string[] = [];
++  optionalPlugins: string[] = [];
++
++  private ws: WebSocketLike | null = null;
++  private queue: Uint8Array[] = [];
++  private queuedBytes = 0;
++  private rx = new Uint8Array(0);
++  private heldKeys = new Set<number>();
++  private autoRunning = false;
++
++  constructor(private readonly o: RynthLinkOptions) {}
++
++  get ready(): boolean { return this.state === 'ready'; }
++
++  /** Connect, once, before the character enters the world. Does nothing if already connecting or open. */
++  connect(): void {
++    if (this.ws && this.state !== 'closed') return;
++    const Ctor = this.o.webSocket ?? (globalThis as unknown as { WebSocket: new (url: string) => WebSocketLike }).WebSocket;
++    this.setState('connecting');
++    let ws: WebSocketLike;
++    try { ws = new Ctor(this.o.url); } catch (e) { this.setState('closed', String(e)); return; }
++    ws.binaryType = 'arraybuffer';
++    this.ws = ws;
++    ws.onopen = () => {
++      this.setState('open');
++      this.sendHello();
++      for (const f of this.queue) ws.send(f);
++      this.queue = []; this.queuedBytes = 0;
++    };
++    ws.onmessage = (ev) => this.receive(ev.data);
++    ws.onclose = () => this.closed();
++    ws.onerror = () => { /* onclose follows; nothing to add */ };
++  }
++
++  /** Hang up. Releases any key Rynth was holding. */
++  close(): void {
++    const ws = this.ws;
++    this.ws = null;
++    try { ws?.close(); } catch { /* already gone */ }
++    this.closed();
++  }
++
++  // ── client to Rynth ───────────────────────────────────────────────────────
++
++  /** One whole game message, opcode first, after decryption and reassembly, BEFORE the client handles it. */
++  serverMessage(message: Uint8Array): void { this.send(Frame.ServerMessage, message); }
++
++  pose(cell: number, x: number, y: number, z: number, qw: number, qx: number, qy: number, qz: number, onGround = true): void {
++    const b = new Uint8Array(33);
++    const v = new DataView(b.buffer);
++    v.setUint32(0, cell >>> 0, true);
++    v.setFloat32(4, x, true); v.setFloat32(8, y, true); v.setFloat32(12, z, true);
++    v.setFloat32(16, qw, true); v.setFloat32(20, qx, true); v.setFloat32(24, qy, true); v.setFloat32(28, qz, true);
++    b[32] = onGround ? 1 : 0;
++    this.send(Frame.Pose, b);
++  }
++
++  serverTime(seconds: number): void {
++    const b = new Uint8Array(8);
++    new DataView(b.buffer).setFloat64(0, seconds, true);
++    this.send(Frame.ServerTime, b);
++  }
++
++  /** The player's selection changed (0 for none). Needs the `select` capability. */
++  selection(objectId: number): void {
++    const b = new Uint8Array(4);
++    new DataView(b.buffer).setUint32(0, objectId >>> 0, true);
++    this.send(Frame.Selection, b);
++  }
++
++  /**
++   * A line the player typed. True when its first word is one Rynth listed, so it was passed on and the client
++   * must not send it to the server. False (also while Rynth is not connected) means: treat it as ordinary chat.
++   */
++  tryCommand(line: string): boolean {
++    if (this.state !== 'ready') return false;
++    const first = line.trimStart().split(/\s/, 1)[0]?.toLowerCase() ?? '';
++    if (!first || !this.commandPrefixes.some((p) => p.toLowerCase() === first)) return false;
++    this.send(Frame.Command, new TextEncoder().encode(line));
++    return true;
++  }
++
++  /** An action the client itself sent for the player (capability `own_actions`). */
++  ownAction(actionType: number, payload: Uint8Array): void {
++    const b = new Uint8Array(4 + payload.length);
++    new DataView(b.buffer).setUint32(0, actionType >>> 0, true);
++    b.set(payload, 4);
++    this.send(Frame.OwnAction, b);
++  }
++
++  // ── Rynth to client ───────────────────────────────────────────────────────
++
++  private dispatch(type: number, body: Uint8Array): void {
++    const v = new DataView(body.buffer, body.byteOffset, body.byteLength);
++    switch (type) {
++      case Frame.HelloAck: {
++        let ack: Record<string, unknown> = {};
++        try { ack = JSON.parse(new TextDecoder().decode(body)); } catch { /* an empty ack still means ready */ }
++        const list = (k: string): string[] => (Array.isArray(ack[k]) ? (ack[k] as unknown[]).filter((s): s is string => typeof s === 'string') : []);
++        this.commandPrefixes = list('commandPrefixes');
++        this.features = list('features');
++        this.plugins = list('plugins');
++        this.optionalPlugins = list('optionalPlugins');
++        this.setState('ready');
++        break;
++      }
++      case Frame.SendAction:
++        if (body.length >= 4) this.o.sendAction(v.getUint32(0, true), body.subarray(4));
++        break;
++      case Frame.SendActionTracked:
++        // Only sent when we list `action_results` and Rynth lists it too; we do neither, so this is a stray.
++        break;
++      case Frame.Print:
++        if (body.length >= 4) this.o.print(v.getUint32(0, true), new TextDecoder().decode(body.subarray(4)));
++        break;
++      case Frame.Key:
++        if (body.length >= 6 && this.o.key) {
++          const motion = v.getUint32(0, true);
++          if (body[4]) this.heldKeys.add(motion); else this.heldKeys.delete(motion);
++          this.o.key(motion, body[4] !== 0, body[5] !== 0);
++        }
++        break;
++      case Frame.AutoRun:
++        if (body.length >= 1 && this.o.autorun) { this.autoRunning = body[0] !== 0; this.o.autorun(this.autoRunning); }
++        break;
++      case Frame.Stop:
++        this.releaseKeys();
++        break;
++      case Frame.Face:
++        if (body.length >= 4 && this.o.face) this.o.face(v.getFloat32(0, true));
++        break;
++      default:
++        break; // "Ignore a type you don't know."
++    }
++  }
++
++  // ── plumbing ──────────────────────────────────────────────────────────────
++
++  private sendHello(): void {
++    const caps = new Set(this.o.capabilities ?? []);
++    if (this.o.key) caps.add('move');
++    const hello: Record<string, unknown> = {
++      protocol: Protocol,
++      token: '', // the bridge fills it in from link.json
++      client: this.o.client,
++      account: typeof this.o.account === 'function' ? this.o.account() : this.o.account,
++      capabilities: [...caps],
++    };
++    if (this.o.plugins?.length) hello.plugins = this.o.plugins;
++    this.sendNow(Frame.Hello, new TextEncoder().encode(JSON.stringify(hello)));
++  }
++
++  private frame(type: number, body: Uint8Array): Uint8Array {
++    const f = new Uint8Array(5 + body.length);
++    new DataView(f.buffer).setUint32(0, 1 + body.length, true);
++    f[4] = type;
++    f.set(body, 5);
++    return f;
++  }
++
++  private sendNow(type: number, body: Uint8Array): void {
++    this.ws?.send(this.frame(type, body));
++  }
++
++  /** Send, or keep for when the socket opens. Dropped once the link has closed. */
++  private send(type: number, body: Uint8Array): void {
++    const f = this.frame(type, body);
++    if (this.ws && this.ws.readyState === OPEN) { this.ws.send(f); return; }
++    if (this.state !== 'connecting') return;
++    if (this.queuedBytes + f.length > MAX_QUEUED_BYTES) return;
++    this.queue.push(f);
++    this.queuedBytes += f.length;
++  }
++
++  private receive(data: unknown): void {
++    if (!(data instanceof ArrayBuffer)) return; // a text frame is not ours
++    const chunk = new Uint8Array(data);
++    const buf = new Uint8Array(this.rx.length + chunk.length);
++    buf.set(this.rx, 0); buf.set(chunk, this.rx.length);
++    let at = 0;
++    while (buf.length - at >= 4) {
++      const len = new DataView(buf.buffer, buf.byteOffset + at, 4).getUint32(0, true);
++      if (len < 1 || len > MAX_FRAME) { this.close(); return; }
++      if (buf.length - at - 4 < len) break;
++      const type = buf[at + 4]!;
++      const body = buf.slice(at + 5, at + 4 + len);
++      at += 4 + len;
++      this.dispatch(type, body);
++    }
++    this.rx = buf.slice(at);
++  }
++
++  private releaseKeys(): void {
++    for (const m of this.heldKeys) this.o.key?.(m, false, false);
++    this.heldKeys.clear();
++    if (this.autoRunning) { this.autoRunning = false; this.o.autorun?.(false); }
++    this.o.stop?.();
++  }
++
++  private closed(): void {
++    // SPEC.md: when the connection drops the client releases every key Rynth held.
++    this.releaseKeys();
++    this.ws = null;
++    this.queue = []; this.queuedBytes = 0; this.rx = new Uint8Array(0);
++    if (this.state !== 'closed') this.setState('closed');
++  }
++
++  private setState(s: LinkState, detail?: string): void {
++    this.state = s;
++    try { this.o.onState?.(s, detail); } catch { /* a status line must not break the link */ }
++  }
++}
+diff --git a/tests/verify-rynthlink-tap.ts b/tests/verify-rynthlink-tap.ts
+new file mode 100644
+index 0000000..dd4cc5b
+--- /dev/null
++++ b/tests/verify-rynthlink-tap.ts
+@@ -0,0 +1,110 @@
++/**
++ * RynthLink proof of concept: the tap that copies server messages to Rynth and does what Rynth asks.
++ * Uses the real @ac/network serializer, so the bytes Rynth gets are checked against what the connection decodes.
++ */
++import { describe, it, expect } from 'vitest';
++import { deserializeMessage, serializeGameAction, GameMessageGroup, BinaryWriter } from '@ac/network';
++import type { ConnectionEvent } from '@ac/network';
++import { rawServerMessage, rynthLinkUrl, startRynthLink } from '../packages/renderer/src/rynthlink/rynthLinkTap';
++
++/** A WebSocket stand-in that is the Rynth side: it answers HELLO with an ack and records what it is sent. */
++class FakeSocket {
++  static last: FakeSocket;
++  binaryType = ''; readyState = 0;
++  onopen: ((e: unknown) => void) | null = null; onmessage: ((e: { data: unknown }) => void) | null = null;
++  onclose: ((e: unknown) => void) | null = null; onerror: ((e: unknown) => void) | null = null;
++  frames: Array<{ type: number; body: Uint8Array }> = [];
++  constructor(public url: string) { FakeSocket.last = this; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); }); }
++  send(d: Uint8Array): void {
++    const type = d[4]!; this.frames.push({ type, body: d.slice(5) });
++    if (type === 1) this.reply(0x81, new TextEncoder().encode(JSON.stringify({ protocol: 1, commandPrefixes: ['/ra', '/rynth'] })));
++  }
++  reply(type: number, body: Uint8Array): void {
++    const f = new Uint8Array(5 + body.length); new DataView(f.buffer).setUint32(0, 1 + body.length, true); f[4] = type; f.set(body, 5);
++    this.onmessage?.({ data: f.buffer });
++  }
++  close(): void { this.readyState = 3; this.onclose?.({}); }
++}
++
++function rig() {
++  const listeners: Array<(e: ConnectionEvent) => void> = [];
++  const sent: Array<{ bytes: Uint8Array; queue?: GameMessageGroup }> = [];
++  const printed: Array<[string, number]> = [];
++  let seq = 100;
++  const tap = startRynthLink({
++    url: 'ws://127.0.0.1:9191',
++    connection: { on: (l) => { listeners.push(l); }, sendMessage: (bytes, queue) => { sent.push({ bytes, queue }); } },
++    nextActionSequence: () => ++seq, account: () => 'acct', print: (t, c) => printed.push([t, c]), clientName: 'test',
++    webSocket: FakeSocket as never,
++  });
++  const emit = (e: ConnectionEvent) => listeners.forEach((l) => l(e));
++  return { tap, emit, sent, printed };
++}
++
++describe('rynthLinkUrl', () => {
++  it('accepts loopback only', () => {
++    expect(rynthLinkUrl('?rynth=ws://127.0.0.1:9191')).toBe('ws://127.0.0.1:9191/');
++    expect(rynthLinkUrl('?rynth=ws://localhost:9191')).toBe('ws://localhost:9191/');
++    expect(rynthLinkUrl('?rynth=wss://evil.example/x')).toBeNull();
++    expect(rynthLinkUrl('?rynth=ws://192.168.1.5:9191')).toBeNull();
++    expect(rynthLinkUrl('?rynth=http://127.0.0.1')).toBeNull();
++    expect(rynthLinkUrl('')).toBeNull();
++  });
++});
++
++describe('rawServerMessage', () => {
++  it('rebuilds a game event and a direct message byte for byte', () => {
++    const ev = new BinaryWriter(32); [0xF7B0, 0x50000001, 7, 0x0147].forEach((v) => ev.writeUInt32(v)); ev.writeBytes(Uint8Array.from([1, 2, 3]));
++    const evBytes = ev.toBuffer();
++    expect([...rawServerMessage(deserializeMessage(evBytes))!]).toEqual([...evBytes]);
++    const direct = new BinaryWriter(16); direct.writeUInt32(0xF746); direct.writeBytes(Uint8Array.from([9, 8, 7, 6]));
++    const dBytes = direct.toBuffer();
++    expect([...rawServerMessage(deserializeMessage(dBytes))!]).toEqual([...dBytes]);
++  });
++  it('has nothing for a client-to-server message', () => {
++    expect(rawServerMessage(deserializeMessage(serializeGameAction(1, 0x36 as never, Uint8Array.of(1, 0, 0, 0))))).toBeNull();
++  });
++});
++
++describe('the tap', () => {
++  it('starts the link on connect, forwards messages in order and the clock, and stops on disconnect', async () => {
++    const { emit } = rig();
++    emit({ type: 'connected' });
++    const w = new BinaryWriter(8); w.writeUInt32(0xF658); w.writeBytes(Uint8Array.of(5, 5));
++    const bytes = w.toBuffer();
++    emit({ type: 'message', data: deserializeMessage(bytes) });
++    emit({ type: 'timeSync', data: 4242.5 });
++    await Promise.resolve();
++    const f = FakeSocket.last.frames;
++    expect(f.map((x) => x.type)).toEqual([1, 2, 4]);                       // HELLO first, then the message, then the clock
++    expect(JSON.parse(new TextDecoder().decode(f[0]!.body)).account).toBe('acct');
++    expect([...f[1]!.body]).toEqual([...bytes]);
++    expect(new DataView(f[2]!.body.buffer, f[2]!.body.byteOffset).getFloat64(0, true)).toBe(4242.5);
++    emit({ type: 'disconnected' });
++    expect(FakeSocket.last.readyState).toBe(3);
++  });
++
++  it('does what Rynth asks: an action goes out with the client\'s own sequence, a print reaches the chat', async () => {
++    const { emit, sent, printed } = rig();
++    emit({ type: 'connected' });
++    await Promise.resolve();
++    const a = new Uint8Array(8); const dv = new DataView(a.buffer); dv.setUint32(0, 0x00C8, true); dv.setUint32(4, 0x50000001, true);
++    FakeSocket.last.reply(0x82, a);                                         // Identify 0x50000001
++    expect(sent).toHaveLength(1);
++    expect(sent[0]!.queue).toBe(GameMessageGroup.SecureWeenieQueue);
++    expect([...sent[0]!.bytes]).toEqual([...serializeGameAction(101, 0x00C8 as never, Uint8Array.of(1, 0, 0, 0x50))]);
++    const text = new TextEncoder().encode('Rynth: hi'); const p = new Uint8Array(4 + text.length); new DataView(p.buffer).setUint32(0, 1, true); p.set(text, 4);
++    FakeSocket.last.reply(0x83, p);
++    expect(printed).toEqual([['Rynth: hi', 1]]);
++  });
++
++  it('takes /ra lines for Rynth once it is ready, and leaves other chat alone', async () => {
++    const { tap, emit } = rig();
++    expect(tap.chatLine('/ra help')).toBe(false);                          // not connected yet: ordinary chat
++    emit({ type: 'connected' });
++    await Promise.resolve();
++    expect(tap.chatLine('/ra help')).toBe(true);
++    expect(tap.chatLine('hello')).toBe(false);
++    expect(new TextDecoder().decode(FakeSocket.last.frames.at(-1)!.body)).toBe('/ra help');
++  });
++});

@@ -1,0 +1,60 @@
+// A stand-in for rynth-host, for testing link clients where Rynth can't run (it is a Windows program).
+// Speaks the real framing and the real frame types: checks the token, answers HELLO_ACK, then behaves like
+// a tiny Rynth: when it sees PlayerCreate (0xF746) it prints a line and asks the client to Identify an object;
+// it answers "/ra help" with a PRINT. It records everything it received so a test can assert on it.
+import net from 'node:net';
+import fs from 'node:fs';
+
+const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, HelloAck: 0x81, SendAction: 0x82, Print: 0x83 };
+
+function frame(type, body) {
+  const f = Buffer.alloc(5 + body.length);
+  f.writeUInt32LE(1 + body.length, 0); f[4] = type; Buffer.from(body).copy(f, 5);
+  return f;
+}
+
+export function startMockHost({ linkJson, token = 'tok-' + Math.random().toString(36).slice(2) }) {
+  const seen = { hellos: [], serverMessages: [], poses: [], times: [], commands: [], badToken: 0 };
+  const srv = net.createServer((sock) => {
+    let rx = Buffer.alloc(0), helloOk = false;
+    sock.on('data', (d) => {
+      rx = Buffer.concat([rx, d]);
+      while (rx.length >= 4) {
+        const len = rx.readUInt32LE(0);
+        if (rx.length < 4 + len) break;
+        const type = rx[4], body = rx.subarray(5, 4 + len);
+        rx = rx.subarray(4 + len);
+        if (!helloOk) {
+          if (type !== T.Hello) { sock.destroy(); return; }
+          const h = JSON.parse(body.toString('utf8'));
+          if (h.token !== token) { seen.badToken++; sock.destroy(); return; }
+          helloOk = true; seen.hellos.push(h);
+          sock.write(frame(T.HelloAck, Buffer.from(JSON.stringify({ protocol: 1, commandPrefixes: ['/ra', '/rynth'], features: [], plugins: ['RynthAi'], optionalPlugins: [] }))));
+          continue;
+        }
+        if (type === T.ServerMessage) {
+          const copy = Buffer.from(body); seen.serverMessages.push(copy);
+          if (copy.length >= 4 && copy.readUInt32LE(0) === 0xF746) {          // PlayerCreate: the character is in the world
+            const p = Buffer.alloc(4 + 'Rynth: character in world'.length); p.writeUInt32LE(1, 0); p.write('Rynth: character in world', 4);
+            sock.write(frame(T.Print, p));
+            const a = Buffer.alloc(8); a.writeUInt32LE(0x00C8, 0); a.writeUInt32LE(0x50000001, 4);   // Identify object 0x50000001
+            sock.write(frame(T.SendAction, a));
+          }
+        } else if (type === T.Pose) seen.poses.push(Buffer.from(body));
+        else if (type === T.ServerTime) seen.times.push(body.readDoubleLE(0));
+        else if (type === T.Command) {
+          const line = body.toString('utf8'); seen.commands.push(line);
+          const text = line.trim() === '/ra help' ? 'RynthAi: commands: /ra start, /ra stop' : `Rynth: no plugin took ${line}`;
+          const p = Buffer.alloc(4 + Buffer.byteLength(text)); p.writeUInt32LE(1, 0); p.write(text, 4);
+          sock.write(frame(T.Print, p));
+        }
+      }
+    });
+    sock.on('error', () => {});
+  });
+  return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => {
+    const port = srv.address().port;
+    fs.writeFileSync(linkJson, JSON.stringify({ port, token }));
+    resolve({ port, token, seen, close: () => new Promise((r) => { srv.close(() => r()); srv.closeAllConnections?.(); }) });
+  }));
+}

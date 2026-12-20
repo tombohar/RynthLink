@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startBridge } from '../bridge.mjs';
+import { startMockHost } from '../mock-host.mjs';
+import { RynthLink } from '../.build/rynth_link.js';
+
+const ORIGIN = 'https://client.example';
+const until = async (f, ms = 3000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 10)); } };
+
+async function rig(extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rynth-'));
+  const linkJson = path.join(dir, 'link.json');
+  const host = await startMockHost({ linkJson });
+  const bridge = await startBridge({ port: 0, origins: [ORIGIN], linkJson, ...extra });
+  return { host, bridge, done: async () => { await bridge.close(); await host.close(); } };
+}
+
+// Node's built-in WebSocket can't set Origin, so the tests use `ws` and play the part of a page at ORIGIN.
+import { WebSocket as WsClient } from 'ws';
+const pageSocket = (origin) => class extends WsClient { constructor(url) { super(url, { origin }); } };
+
+function newLink(r, calls, extra = {}) {
+  return new RynthLink({
+    url: `ws://127.0.0.1:${r.bridge.port}`, client: 'Test Web Client', account: 'tester',
+    sendAction: (type, payload) => calls.actions.push([type, Buffer.from(payload)]),
+    print: (chatType, text) => calls.prints.push([chatType, text]),
+    webSocket: pageSocket(ORIGIN), ...extra,
+  });
+}
+
+test('HELLO gets the token from the bridge, then Rynth answers with its command list', async () => {
+  const r = await rig(); const calls = { actions: [], prints: [] };
+  const link = newLink(r, calls);
+  link.connect();
+  await until(() => link.ready);
+  assert.equal(r.host.seen.hellos[0].token, r.host.token, 'bridge filled in the real token');
+  assert.equal(r.host.seen.hellos[0].account, 'tester');
+  assert.deepEqual(link.commandPrefixes, ['/ra', '/rynth']);
+  assert.deepEqual(link.plugins, ['RynthAi']);
+  link.close(); await r.done();
+});
+
+test('messages sent before the socket opened are kept; PlayerCreate makes Rynth act (print + action)', async () => {
+  const r = await rig(); const calls = { actions: [], prints: [] };
+  const link = newLink(r, calls);
+  link.connect();
+  // The character list arrives at once, before the socket has even opened: it must not be lost.
+  const charList = Uint8Array.from([0x57, 0xF6, 0, 0, 1, 2, 3, 4]);
+  link.serverMessage(charList);
+  link.serverMessage(Uint8Array.from([0x46, 0xF7, 0, 0, 9, 9]));            // 0xF746 PlayerCreate
+  await until(() => calls.actions.length === 1 && calls.prints.length === 1);
+  assert.deepEqual([...r.host.seen.serverMessages[0]], [...charList], 'first message arrived first, intact');
+  assert.equal(r.host.seen.serverMessages.length, 2);
+  assert.equal(calls.prints[0][1], 'Rynth: character in world');
+  const [type, payload] = calls.actions[0];
+  assert.equal(type, 0x00C8);
+  assert.equal(payload.readUInt32LE(0), 0x50000001);
+  link.close(); await r.done();
+});
+
+test('pose, server time and chat commands cross over; unknown commands stay ordinary chat', async () => {
+  const r = await rig(); const calls = { actions: [], prints: [] };
+  const link = newLink(r, calls);
+  link.connect(); await until(() => link.ready);
+  link.pose(0xA9B40010, 1.5, 2.5, 3.5, 1, 0, 0, 0, true);
+  link.serverTime(12345.5);
+  assert.equal(link.tryCommand('/ra help'), true);
+  assert.equal(link.tryCommand('hello everyone'), false);
+  assert.equal(link.tryCommand('/tell bob hi'), false);
+  await until(() => r.host.seen.commands.length === 1 && r.host.seen.poses.length === 1 && r.host.seen.times.length === 1);
+  const p = r.host.seen.poses[0];
+  assert.equal(p.length, 33);
+  assert.equal(p.readUInt32LE(0), 0xA9B40010);
+  assert.equal(p.readFloatLE(4), 1.5);
+  assert.equal(p[32], 1);
+  assert.equal(r.host.seen.times[0], 12345.5);
+  await until(() => calls.prints.some(([, t]) => t.startsWith('RynthAi: commands')));
+  link.close(); await r.done();
+});
+
+test('a page at another origin is refused, and so is a socket with no Origin', async () => {
+  const r = await rig();
+  for (const origin of ['https://evil.example', undefined]) {
+    const link = new RynthLink({
+      url: `ws://127.0.0.1:${r.bridge.port}`, client: 'x', account: 'a', sendAction() {}, print() {},
+      webSocket: class extends WsClient { constructor(u) { super(u, origin ? { origin } : { headers: {} }); } },
+    });
+    link.connect();
+    await until(() => link.state === 'closed');
+    assert.notEqual(link.state, 'ready');
+  }
+  assert.equal(r.host.seen.hellos.length, 0, 'Rynth never saw either');
+  await r.done();
+});
+
+test('with no Rynth running the link closes and the client carries on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rynth-'));
+  const bridge = await startBridge({ port: 0, origins: [ORIGIN], linkJson: path.join(dir, 'missing.json') });
+  const states = [];
+  const link = new RynthLink({ url: `ws://127.0.0.1:${bridge.port}`, client: 'x', account: 'a', sendAction() {}, print() {}, webSocket: pageSocket(ORIGIN), onState: (s) => states.push(s) });
+  link.connect(); link.serverMessage(Uint8Array.from([1, 2, 3, 4]));
+  await until(() => link.state === 'closed');
+  link.serverMessage(Uint8Array.from([1, 2, 3, 4]));   // after close: dropped, no throw
+  assert.equal(link.tryCommand('/ra help'), false);
+  await bridge.close();
+});
+
+test('a wrong token is not accepted by Rynth (bridge cannot be tricked into using the page\'s)', async () => {
+  const r = await rig();
+  // A page that puts its own token in HELLO still gets the real one: the bridge overwrites it.
+  const ws = new WsClient(`ws://127.0.0.1:${r.bridge.port}`, { origin: ORIGIN });
+  await new Promise((res) => ws.on('open', res));
+  const body = Buffer.from(JSON.stringify({ protocol: 1, token: 'guess', client: 'x', account: 'a', capabilities: [] }));
+  const f = Buffer.alloc(5 + body.length); f.writeUInt32LE(1 + body.length, 0); f[4] = 1; body.copy(f, 5);
+  ws.send(f);
+  await until(() => r.host.seen.hellos.length === 1);
+  assert.equal(r.host.seen.hellos[0].token, r.host.token);
+  assert.equal(r.host.seen.badToken, 0);
+  ws.close(); await r.done();
+});
