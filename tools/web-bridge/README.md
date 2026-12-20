@@ -42,3 +42,29 @@ into two fresh hosts, 123 answers each time, the same as recorded.
 What it did not show: a live game or server (the server messages are hand-built and are not real ACE traffic),
 movement, window pictures, anything Rynth does over time, or the replay catching a real regression (only the
 stand-in host was changed on purpose, in `npm test`).
+
+## Run against a live server (a local ACE)
+
+Done once, in this container, with the real pieces end to end: ACE (built from ACEmulator/ACE, .NET 10) on MariaDB
+with the ACE-World-16PY database v0.9.296; the web client (webAC edition, `?ace&agent&rynth=ws://127.0.0.1:7777`) in
+headless Chromium on its own Vite server and its own `ws-tcp-bridge` to ACE; `bridge.mjs` with `--record`; and the
+real `rynth-host` with RynthAi and RynthNav. `clients/web/live-drive.cjs` creates a character, enters the world and
+types `/ra help`, `/rynth` and `/ra start` into the chat box.
+
+What came back, all through the page's own chat window:
+
+- the link reached "ready" before login, and the host saw `webAC Web, account ..., can: nothing extra`, then
+  `state: CharacterSelect`, then `state: InWorld`;
+- RynthAi logged in from real server traffic and said `Magic System Online: 5343 spells loaded` and
+  `New Default profile ...: added 3 weapon(s) ... from your pack`, which it can only know from the real inventory;
+- `/ra help` printed the full list (128 chat lines), `/rynth` listed RynthNav and RynthAi, and `/ra start` printed
+  `Macro STARTED.`; a moment later the server answered `You cast Blackmoor's Favor on yourself`, so an action
+  Rynth asked for went out through the web client and ACE carried it out.
+
+Needs, none of them in this repo: the game's three dat files (the web client's own pinned archive route fetches them;
+check each against `pins.ts`, and never read past the archive's game-client entry), a MariaDB, the ACE world database,
+and `ln -s <dats> dat` in the web client. Do not commit screenshots from the run: they show the game's art.
+
+Not shown: movement (the client offers no `move`), the `ui` windows, a second player, a long session (the longest was
+about a minute), and the recording replaying against a live-derived session (the recording here spans several link
+sessions, and `replay.mjs` plays one).

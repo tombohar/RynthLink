@@ -90,7 +90,7 @@ A stronger test than a checklist is a recording. `tools/web-bridge` can record a
 client's side of it into a running `rynth-host` with no game and checks that Rynth answers with the same
 frames, byte for byte, in the same order (what it prints, which actions it asks for, which keys it holds;
 its window pictures are left out). A change in Rynth, a plugin or the link shows up as the first frame that
-differs. It was run against a stand-in host in `npm test`, and once against a real `rynth-host` on a hand-built session (same answers twice); the other bridge's `Recording.cs`, `ReplayHost.cs` and
+differs. It was run against a stand-in host in `npm test`, and once against a real `rynth-host` on a hand-built session (same answers twice), and once live (web client, local ACE, real `rynth-host`; see tools/web-bridge/README.md); the other bridge's `Recording.cs`, `ReplayHost.cs` and
 `Compare.cs` do a stronger version that also compares a digest of Rynth's world. Recordings hold the whole session,
 chat and account name included, so keep them private.
 
