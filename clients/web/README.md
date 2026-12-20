@@ -55,8 +55,9 @@ DreamWeave's owner has agreed to ship. The DreamWeave CSP's `connect-src` would 
 
 ## Not done, and not known
 
-- **Never run against a real `rynth-host`, or a live game.** The first real run will say whether the
-  assumptions below hold.
+- **Never run against a live game or a real server.** It has been run against a real `rynth-host` with the real
+  RynthAi and RynthNav (`tools/web-bridge/real-host-run.mjs`, see that README), but the server messages were
+  hand-built, so the assumptions below about real ACE traffic are still unchecked.
 - No movement (`KEY`, jump), no `ui` windows, no `replay`. The link client can answer actions with `action_results` (including answering later), but the web client's glue doesn't use it yet. Rynth is told movement fails.
   Buffing, vitals, fighting and looting in reach are the "required frames only" tier of SPEC.md.
 - POSE reports `onGround = 1` always, and sends the position the client sends the server (about once a second
