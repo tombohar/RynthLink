@@ -5,7 +5,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 
-const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, ClientChat: 0x0E, BodyState: 0x0F, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84, Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93 };
+const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, ClientChat: 0x0E, BodyState: 0x0F, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84, Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94 };
 
 function frame(type, body) {
   const f = Buffer.alloc(5 + body.length);
@@ -50,6 +50,11 @@ export function startMockHost({ linkJson, token = 'tok-' + Math.random().toStrin
         else if (type === T.ServerTime) seen.times.push(body.readDoubleLE(0));
         else if (type === T.Command) {
           const line = body.toString('utf8'); seen.commands.push(line);
+          if (line.trim() === '/ra hop') {    // a made-up command: a forward running jump at half charge
+            const j = Buffer.alloc(16); j.writeFloatLE(0.5, 0); j.writeFloatLE(0, 4); j.writeFloatLE(9.5, 8); j.writeFloatLE(6, 12);
+            sock.write(frame(T.Jump, j));
+            return;
+          }
           if (line.trim() === '/ra walk') {   // a made-up command that moves the body, to test the 0x90-0x93 frames
             const k = Buffer.alloc(6); k.writeUInt32LE(0x45000005, 0); k[4] = 1; k[5] = 1;
             sock.write(frame(T.Key, k));

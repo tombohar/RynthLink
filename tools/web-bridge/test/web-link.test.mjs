@@ -266,3 +266,21 @@ test('datDir: the bridge fills it in when the page sent none, and leaves the pag
   assert.equal(r.host.seen.hellos[0].datDir, '/mine');
   link.close(); await r.done();
 });
+
+test('jump: JUMP reaches the client with its extent and velocity, and the capability is offered only with a jump callback', async () => {
+  let r = await rig(); const calls = { actions: [], prints: [] };
+  const jumps = [];
+  let link = newLink(r, calls, { jump: (extent, vx, vy, vz) => jumps.push([extent, vx, vy, vz]) });
+  link.connect(); await until(() => link.ready);
+  assert.ok(r.host.seen.hellos[0].capabilities.includes('jump'));
+  assert.ok(!r.host.seen.hellos[0].capabilities.includes('move'), 'jump does not imply move');
+  assert.ok(link.tryCommand('/ra hop'));
+  await until(() => jumps.length === 1);
+  assert.deepEqual(jumps[0], [0.5, 0, 9.5, 6]);
+  link.close(); await r.done();
+  r = await rig();
+  link = newLink(r, calls);
+  link.connect(); await until(() => link.ready);
+  assert.ok(!r.host.seen.hellos[0].capabilities.includes('jump'));
+  link.close(); await r.done();
+});

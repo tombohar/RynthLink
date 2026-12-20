@@ -69,6 +69,8 @@ export interface RynthLinkOptions {
   autorun?(on: boolean): void;
   stop?(): void;
   face?(degrees: number): void;
+  /** Rynth's JUMP: `extent` 0 to 1, and the velocity in the body's frame (x right, y ahead, z up). Adds the `jump` capability. */
+  jump?(extent: number, vx: number, vy: number, vz: number): void;
   /** Connection state changes, for a status line. */
   onState?(state: LinkState, detail?: string): void;
   /** Used for tests; defaults to the global WebSocket. */
@@ -271,6 +273,9 @@ export class RynthLink {
       case Frame.Stop:
         this.releaseKeys();
         break;
+      case Frame.Jump:
+        if (body.length >= 16 && this.o.jump) this.o.jump(v.getFloat32(0, true), v.getFloat32(4, true), v.getFloat32(8, true), v.getFloat32(12, true));
+        break;
       case Frame.Face:
         if (body.length >= 4 && this.o.face) this.o.face(v.getFloat32(0, true));
         break;
@@ -284,6 +289,7 @@ export class RynthLink {
   private sendHello(): void {
     const caps = new Set(this.o.capabilities ?? []);
     if (this.o.key) caps.add('move');
+    if (this.o.jump) caps.add('jump');
     if (this.o.sendActionTracked) caps.add('action_results');
     const hello: Record<string, unknown> = {
       protocol: Protocol,

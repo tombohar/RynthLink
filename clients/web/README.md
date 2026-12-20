@@ -21,7 +21,7 @@ frames.
 |---|---|
 | [rynth_link.ts](rynth_link.ts) | The link client for a page, a Web Worker or Node 22+. One file, no dependencies, a global `WebSocket`. Same frames as SPEC.md. |
 | [../../tools/web-bridge](../../tools/web-bridge) | `bridge.mjs`: WebSocket to TCP, so a browser can reach `rynth-host` unchanged. Adds the token from `link.json` and refuses pages not on its origin list. Also `--record`, `replay.mjs` (replay a recorded session into `rynth-host` and compare its answers), `mock-host.mjs` and the tests. |
-| [dreamweave-web-poc.patch](dreamweave-web-poc.patch) | The hooks for webAC / DreamWeave Web (`Awful-Waffle-Rofl/dreamweave-web`): about 35 lines in `main.ts`, 3 in `MovementSync.ts`, a glue module and a test. Nothing in `@ac/network` changes. |
+| [dreamweave-web-poc.patch](dreamweave-web-poc.patch) | The hooks for webAC / DreamWeave Web (`Awful-Waffle-Rofl/dreamweave-web`): about 55 lines in `main.ts`, 3 in `MovementSync.ts`, a glue module and a test. Nothing in `@ac/network` changes. |
 
 ## Run it
 
@@ -49,7 +49,7 @@ DreamWeave's owner has agreed to ship. The DreamWeave CSP's `connect-src` would 
   which talks over TCP to the stand-in host. Covers the token being filled in by the bridge (and not taken from
   the page), messages queued before the socket opens arriving in order and after HELLO, pose, clock,
   commands, a wrong or missing `Origin` being refused, no Rynth running, action results answered at once or later, a recorded session replaying into a fresh host (and a changed host being caught), and the 0.7 frames being sent only when offered and listed.
-- In the web client: `tests/verify-rynthlink-tap.ts` (12 tests) checks the rebuilt wire bytes against the real
+- In the web client: `tests/verify-rynthlink-tap.ts` (16 tests) checks the rebuilt wire bytes against the real
   serializer, that an action Rynth asks for goes out with the client's own sequence number and queue, and that
   `/ra` lines go to Rynth. `tsc --noEmit` over the whole client is clean with the patch.
 
@@ -58,7 +58,7 @@ DreamWeave's owner has agreed to ship. The DreamWeave CSP's `connect-src` would 
 - **Run live once, for about a minute, on a local ACE** (`live-drive.cjs`, results in `tools/web-bridge/README.md`):
   login, character creation, `/ra help`, `/rynth`, `/ra start`, and a buff cast that the server carried out. No live
   public server, no jump, no long session. Movement was added after that run and checked live separately (below).
-- **Movement: `KEY`, `AUTORUN`, `STOP` and `FACE` work; `JUMP` does not** (the client offers `move`, not `jump`). The glue presses the client's own keys through `simulateKeyDown` (Shift when the pace differs from the client's run default), toggles autorun, stops, and sets the heading (`headingToYaw`: 0 = north, clockwise). Closing the link releases what Rynth held. It was run live: a four-point route in RynthAi's Nav (`live-move.cjs`) was walked to its end through the page, heading frames included, see `tools/web-bridge/README.md`. A teleport does not release Rynth's keys yet.
+- **Movement: `KEY`, `AUTORUN`, `STOP`, `FACE` and `JUMP` work** (the client offers `move` and `jump`). The glue presses the client's own keys through `simulateKeyDown` (Shift when the pace differs from the client's run default), toggles autorun, stops, and sets the heading (`headingToYaw`: 0 = north, clockwise). `JUMP` is done the way SPEC.md says: hold the keys its velocity names (Shift when its pace differs from the client's run default), hold Space for `extent` of the client's own full charge time, release, and let go of the keys 400 ms later. The client's own speeds and height are what happens; the velocity only picks the keys. Closing the link, or a `STOP`, ends a jump at once and releases everything. It was run live: a four-point route in RynthAi's Nav (`live-move.cjs`) was walked to its end through the page, heading frames included, see `tools/web-bridge/README.md`. A teleport does not release Rynth's keys yet.
 - No `ui` windows, no `replay`. The link client can answer actions with `action_results` (including answering later), but the web client's glue doesn't use it yet. Rynth is told movement fails.
   Buffing, vitals, fighting and looting in reach are the "required frames only" tier of SPEC.md.
 - POSE reports `onGround = 1` always, and sends the position the client sends the server (about once a second

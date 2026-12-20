@@ -1,8 +1,16 @@
 diff --git a/packages/renderer/src/main.ts b/packages/renderer/src/main.ts
-index bb8e4f7..707c903 100644
+index bb8e4f7..a78419b 100644
 --- a/packages/renderer/src/main.ts
 +++ b/packages/renderer/src/main.ts
-@@ -147,7 +147,8 @@ import { rangedSpeechInRange } from './chat/RangedSpeechGate.js';
+@@ -117,6 +117,7 @@ import { FrameClock } from './scene/FrameClock.js';
+ import { CharacterAnimController, createLocalPlayerAnimController } from './animation/CharacterAnimController.js';
+ import { jumpLaunchFor } from './agent/jumpCalc.js';
+ import type { JumpLaunchInfo, JumpTouchdownInfo } from './agent/jumpDrive.js';
++import type { JumpMode } from './agent/jumpCalc.js';
+ import { MotionCommand, MotionStance, isSubstateCommand } from './animation/MotionCommands.js';
+ import { eventToCode } from './input/KeybindRegistry.js';
+ import { wheelZoomDirections } from './ui/MouseTurningDefaults.js';
+@@ -147,7 +148,8 @@ import { rangedSpeechInRange } from './chat/RangedSpeechGate.js';
  import { PingLatencyTracker } from './network/PingLatencyTracker.js';
  import { GameActions } from './network/GameActions.js';
  import { pageDebugToolsEnabled, harnessDegMulPin } from './utils/debugTools.js';
@@ -12,10 +20,28 @@ index bb8e4f7..707c903 100644
  import { autoSortWieldOptions, runWearStep, wearReplaceRefusal } from './dreamweave/inventory/equipReplace.js';
  import { diagnosticsOn, reporterMode } from './dreamweave/diagnostics.js';
  import { DW_DIAG_BUILD } from './dreamweave/diagBuild.js';
-@@ -10243,6 +10244,33 @@ async function main() {
+@@ -10243,6 +10245,52 @@ async function main() {
    });
    // Only the session end here; the response goes through the 'message' case below.
    aceConnection.on((e) => { if (e.type === 'disconnected') commandList.onEvent(e as { type: string }); });
++  // The jump physics the agent plans with, and RynthLink's jump charge time (one definition, both read it).
++  function agentJumpLaunch(power: number, walk: boolean, mode?: JumpMode) {
++    // As the jump release does (the frame loop's triggerJump branch): the Jump skill's current
++    // value and the load into getJumpVelocity; the held keys' state velocity forward
++    // (get_leave_ground_velocity). `walk` is the jump's pace (the agent maps it to the hold-run key
++    // through RunAsDefaultMovement: AgentApi.paceShift), so a walking jump is a walk in either setting.
++    // The numbers are agent/jumpCalc.ts's (jumpLaunchFor): its forward mode at the player's own stats.
++    const SKILL_ID_JUMP = 22;
++    return jumpLaunchFor({
++      jumpSkillCurrent: playerSkillTable
++        ? playerState.getSkillCurrent(SKILL_ID_JUMP, playerSkillTable.skills)
++        : Math.max(200, playerState.skills.getRaises(SKILL_ID_JUMP)),
++      staminaCurrent: playerState.stamina.current,
++      burden: getPlayerBurdenRatio(),
++      runRate: cameraController.runRate,
++      stanceId: animController?.stanceId ?? MotionStance.NonCombat,
++    }, power, mode ?? walk);
++  }
 +  // RynthLink proof of concept (?rynth=ws://127.0.0.1:PORT): the Rynth bot suite over a local bridge. Off unless an
 +  // automation switch allows it; registered here, ahead of the handlers below, so Rynth sees each message first.
 +  let rynthLink: RynthLinkTap | null = null;
@@ -38,6 +64,7 @@ index bb8e4f7..707c903 100644
 +          stopMoving: () => cameraController.stopMoving('agent'),
 +          setYaw: (yaw) => { cameraController.clearYawSteer(); cameraController.playerYaw = yaw; cameraController.cameraYawOffset = 0; },
 +          runIsDefault: () => cameraController.runIsDefault,
++          jumpChargeSeconds: (walk) => agentJumpLaunch(1, walk).chargeSeconds,
 +        },
 +        onState: (state, detail) => console.log(`[Rynth] link ${state}${detail ? ` (${detail})` : ''}`),
 +      });
@@ -46,7 +73,7 @@ index bb8e4f7..707c903 100644
    if (autoPlayAllowed()) {
      // The engage range of what is wielded now (melee 8 m, a launcher's 0.9 x its range, a caster's 0.9 x its spell's); a launcher
      // not appraised yet is asked for, quietly, and meanwhile has the server's default range, never melee's (engage.ts createEngageRange).
-@@ -10391,6 +10419,7 @@ async function main() {
+@@ -10391,6 +10439,7 @@ async function main() {
      movementSync.onMoveToStateSent = () => { portalCheckMoveSent = true; portalUseReporter?.movementSent(); };
      // BUG.portal-rim-brush-telemetry — the path the server sweeps the player along (where it can collide with a portal).
      movementSync.onPositionSent = (f) => portalUseReporter?.positionSent(serverFramePoint(f.cellId, f.x, f.y, f.z));
@@ -54,7 +81,7 @@ index bb8e4f7..707c903 100644
      // BUG.stale-surface-cell-sent — a position about to name a building room the body is nowhere near went out
      // with the land cell instead: drop the room (the per-frame scan finds the real one) and report it once per
      // cell (ErrorReporter dedupes repeats into a count and caps the page's reports), so prod shows a recurrence.
-@@ -16721,6 +16750,7 @@ async function main() {
+@@ -16721,6 +16770,7 @@ async function main() {
      // DreamWeave chat command suggestions: the active command table, and the server's list when it has answered.
      commandList.installCallbacks(gameUI.callbacks, () => retailCommands.entries());
      gameUI.callbacks.onChatSend = (message: string) => {
@@ -62,6 +89,31 @@ index bb8e4f7..707c903 100644
        // AGENT.automation-panel — /automation opens the (non-retail) Automation panel where this
        // client has one; it never enters the retail command table, so elsewhere it is retail's
        // unknown command.
+@@ -19912,23 +19962,7 @@ async function main() {
+             stepDown: playerStepDownHeight,
+           };
+         },
+-        jumpLaunch: (power, walk, mode) => {
+-          // As the jump release does (the frame loop's triggerJump branch): the Jump skill's current
+-          // value and the load into getJumpVelocity; the held keys' state velocity forward
+-          // (get_leave_ground_velocity). `walk` is the jump's pace (the agent maps it to the hold-run key
+-          // through RunAsDefaultMovement: AgentApi.paceShift), so a walking jump is a walk in either setting.
+-          // The numbers are agent/jumpCalc.ts's (jumpLaunchFor): its forward mode at the player's own stats.
+-          const SKILL_ID_JUMP = 22;
+-          return jumpLaunchFor({
+-            jumpSkillCurrent: playerSkillTable
+-              ? playerState.getSkillCurrent(SKILL_ID_JUMP, playerSkillTable.skills)
+-              : Math.max(200, playerState.skills.getRaises(SKILL_ID_JUMP)),
+-            staminaCurrent: playerState.stamina.current,
+-            burden: getPlayerBurdenRatio(),
+-            runRate: cameraController.runRate,
+-            stanceId: animController?.stanceId ?? MotionStance.NonCombat,
+-          }, power, mode ?? walk);
+-        },
++        jumpLaunch: agentJumpLaunch,
+         // AUTO-PLAY.jump-drive: the controller's own state at THIS frame's time, read by the drive in the frame loop (jumpDrive.ts).
+         jumpState: (nowMs) => ({
+           charging: animController?.jumpCharging ?? false,
 diff --git a/packages/renderer/src/network/MovementSync.ts b/packages/renderer/src/network/MovementSync.ts
 index 003e989..a6b044c 100644
 --- a/packages/renderer/src/network/MovementSync.ts
@@ -85,10 +137,10 @@ index 003e989..a6b044c 100644
      try { cb({ cellId: fields.landblockId >>> 0, x: fields.x, y: fields.y, z: fields.z }); } catch { /* telemetry only */ }
 diff --git a/packages/renderer/src/rynthlink/rynthLinkTap.ts b/packages/renderer/src/rynthlink/rynthLinkTap.ts
 new file mode 100644
-index 0000000..5a98fb3
+index 0000000..bb7e61c
 --- /dev/null
 +++ b/packages/renderer/src/rynthlink/rynthLinkTap.ts
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,222 @@
 +/**
 + * RynthLink proof of concept: the glue between this client and a Rynth bridge (https://github.com/tombohar/RynthLink).
 + *
@@ -166,7 +218,12 @@ index 0000000..5a98fb3
 +  setYaw(yaw: number): void;
 +  /** True when a bare forward key runs (Shift then walks). */
 +  runIsDefault(): boolean;
++  /** Seconds a full jump charge takes at the pace (walk or run). A client that can't jump leaves this out. */
++  jumpChargeSeconds?(walk: boolean): number;
 +}
++
++/** SPEC.md: a forward speed of at most 3.12 (2.03 backward) is the walking pace. */
++const WALK_FORWARD = 3.12, WALK_BACKWARD = 2.03;
 +
 +/** SPEC.md's heading (degrees, 0 = north, clockwise) as this client's yaw (forward is (-sin yaw, -cos yaw) in (east, north)). */
 +export function headingToYaw(degrees: number): number {
@@ -206,6 +263,15 @@ index 0000000..5a98fb3
 +  const mv = o.movement;
 +  // Keys Rynth holds, and whether Shift was pressed for one so that it releases with it.
 +  const held = new Map<number, { code: string; shift: boolean }>();
++  // A jump under way: the keys it holds, and the timers that let go of them.
++  let jumping: { keys: string[]; timers: ReturnType<typeof setTimeout>[] } | null = null;
++  const endJump = (): void => {
++    if (!jumping) return;
++    const j = jumping; jumping = null;
++    j.timers.forEach(clearTimeout);
++    mv?.keyUp('Space');
++    for (const k of j.keys) mv?.keyUp(k);
++  };
 +  let moving = false; // Rynth has asked for movement since the last stop: only then does a stop send one to the server
 +  const link = new RynthLink({
 +    ...(mv ? {
@@ -232,7 +298,29 @@ index 0000000..5a98fb3
 +        mv.keyDown(code);
 +      },
 +      autorun: (on: boolean) => { if (on) moving = true; if (on !== mv.autoRun()) mv.toggleAutoRun(); },
-+      stop: () => { held.clear(); if (moving) { moving = false; mv.stopMoving(); } },
++      ...(mv.jumpChargeSeconds ? {
++        // The client's own way to jump (SPEC.md): hold the matching keys, charge to `extent`, release. Its speeds and
++        // height are the truth, so the velocity only picks the keys and the pace.
++        jump: (extent: number, vx: number, vy: number) => {
++          endJump();
++          const keys: string[] = [];
++          if (vy > 0.01) keys.push('KeyW'); else if (vy < -0.01) keys.push('KeyS');
++          if (vx > 0.01) keys.push('KeyC'); else if (vx < -0.01) keys.push('KeyZ');
++          const walk = vy > 0.01 ? vy <= WALK_FORWARD + 0.01 : vy < -0.01 ? -vy <= WALK_BACKWARD + 0.01 : false;
++          if (vy > 0.01 || vy < -0.01) { if (walk === mv.runIsDefault()) keys.unshift('ShiftLeft'); }
++          const e = Math.min(1, Math.max(0.0002, Number.isFinite(extent) ? extent : 0));
++          const holdMs = Math.max(50, e * mv.jumpChargeSeconds!(walk) * 1000);
++          for (const k of keys) mv.keyDown(k);
++          mv.keyDown('Space');
++          const j = { keys, timers: [] as ReturnType<typeof setTimeout>[] };
++          jumping = j;
++          j.timers.push(setTimeout(() => {
++            mv.keyUp('Space');
++            j.timers.push(setTimeout(() => { if (jumping === j) { jumping = null; for (const k of keys) mv.keyUp(k); } }, 400));
++          }, holdMs));
++        },
++      } : {}),
++      stop: () => { endJump(); held.clear(); if (moving) { moving = false; mv.stopMoving(); } },
 +      face: (degrees: number) => mv.setYaw(headingToYaw(degrees)),
 +    } : {}),
 +    url: o.url,
@@ -277,10 +365,10 @@ index 0000000..5a98fb3
 +}
 diff --git a/packages/renderer/src/rynthlink/rynth_link.ts b/packages/renderer/src/rynthlink/rynth_link.ts
 new file mode 100644
-index 0000000..f4cd151
+index 0000000..e89718d
 --- /dev/null
 +++ b/packages/renderer/src/rynthlink/rynth_link.ts
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,365 @@
 +// ============================================================================
 +//  rynth_link.ts - the RynthLink protocol, client side, for a browser client.
 +//
@@ -352,6 +440,8 @@ index 0000000..f4cd151
 +  autorun?(on: boolean): void;
 +  stop?(): void;
 +  face?(degrees: number): void;
++  /** Rynth's JUMP: `extent` 0 to 1, and the velocity in the body's frame (x right, y ahead, z up). Adds the `jump` capability. */
++  jump?(extent: number, vx: number, vy: number, vz: number): void;
 +  /** Connection state changes, for a status line. */
 +  onState?(state: LinkState, detail?: string): void;
 +  /** Used for tests; defaults to the global WebSocket. */
@@ -554,6 +644,9 @@ index 0000000..f4cd151
 +      case Frame.Stop:
 +        this.releaseKeys();
 +        break;
++      case Frame.Jump:
++        if (body.length >= 16 && this.o.jump) this.o.jump(v.getFloat32(0, true), v.getFloat32(4, true), v.getFloat32(8, true), v.getFloat32(12, true));
++        break;
 +      case Frame.Face:
 +        if (body.length >= 4 && this.o.face) this.o.face(v.getFloat32(0, true));
 +        break;
@@ -567,6 +660,7 @@ index 0000000..f4cd151
 +  private sendHello(): void {
 +    const caps = new Set(this.o.capabilities ?? []);
 +    if (this.o.key) caps.add('move');
++    if (this.o.jump) caps.add('jump');
 +    if (this.o.sendActionTracked) caps.add('action_results');
 +    const hello: Record<string, unknown> = {
 +      protocol: Protocol,
@@ -642,15 +736,15 @@ index 0000000..f4cd151
 +}
 diff --git a/tests/verify-rynthlink-tap.ts b/tests/verify-rynthlink-tap.ts
 new file mode 100644
-index 0000000..4dfffa9
+index 0000000..995b0e0
 --- /dev/null
 +++ b/tests/verify-rynthlink-tap.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,245 @@
 +/**
 + * RynthLink proof of concept: the tap that copies server messages to Rynth and does what Rynth asks.
 + * Uses the real @ac/network serializer, so the bytes Rynth gets are checked against what the connection decodes.
 + */
-+import { describe, it, expect } from 'vitest';
++import { describe, it, expect, vi } from 'vitest';
 +import { deserializeMessage, serializeGameAction, GameMessageGroup, BinaryWriter } from '@ac/network';
 +import type { ConnectionEvent } from '@ac/network';
 +import { headingToYaw, rawServerMessage, rynthLinkUrl, startRynthLink, type MovementHost } from '../packages/renderer/src/rynthlink/rynthLinkTap';
@@ -685,6 +779,7 @@ index 0000000..4dfffa9
 +    keyDown: (c) => calls.push(`down ${c}`), keyUp: (c) => calls.push(`up ${c}`),
 +    autoRun: () => auto, toggleAutoRun: () => { auto = !auto; calls.push(`autorun ${auto}`); },
 +    stopMoving: () => calls.push('stop'), setYaw: (y) => calls.push(`yaw ${y.toFixed(4)}`), runIsDefault: () => runIsDefault,
++    jumpChargeSeconds: (walk) => (walk ? 1.5 : 1),
 +  };
 +  const tap = startRynthLink({
 +    ...(withMovement ? { movement } : {}),
@@ -828,5 +923,65 @@ index 0000000..4dfffa9
 +    // east: forward is (-sin yaw, -cos yaw) in (east, north) and must be (1, 0)
 +    const y = headingToYaw(90);
 +    expect(-Math.sin(y)).toBeCloseTo(1, 6); expect(-Math.cos(y)).toBeCloseTo(0, 6);
++  });
++});
++
++const jumpFrame = (extent: number, vx: number, vy: number, vz = 5): Uint8Array => {
++  const b = new Uint8Array(16); const d = new DataView(b.buffer);
++  d.setFloat32(0, extent, true); d.setFloat32(4, vx, true); d.setFloat32(8, vy, true); d.setFloat32(12, vz, true); return b;
++};
++
++describe('jump', () => {
++  it('is offered with the jump capability, and a standing jump charges to the extent and lets go', async () => {
++    const { emit, calls } = rig(true); emit({ type: 'connected' }); await Promise.resolve();
++    expect(helloCaps()).toContain('jump');
++    vi.useFakeTimers();
++    try {
++      FakeSocket.last.reply(0x94, jumpFrame(0.5, 0, 0));
++      expect(calls).toEqual(['down Space']);                                 // no direction keys, no Shift
++      vi.advanceTimersByTime(499); expect(calls).toEqual(['down Space']);    // 0.5 of a 1 s charge
++      vi.advanceTimersByTime(2); expect(calls).toEqual(['down Space', 'up Space']);
++      vi.advanceTimersByTime(400); expect(calls).toEqual(['down Space', 'up Space']);
++    } finally { vi.useRealTimers(); }
++  });
++
++  it('a forward run jump holds W with no Shift (run is the default), a walking one holds Shift too, and keys are let go after', async () => {
++    const { emit, calls } = rig(true); emit({ type: 'connected' }); await Promise.resolve();
++    vi.useFakeTimers();
++    try {
++      FakeSocket.last.reply(0x94, jumpFrame(1, 0, 9.5));                     // a running speed
++      expect(calls).toEqual(['down KeyW', 'down Space']);
++      vi.advanceTimersByTime(1000 + 400);
++      expect(calls).toEqual(['down KeyW', 'down Space', 'up Space', 'up KeyW']);
++      calls.length = 0;
++      FakeSocket.last.reply(0x94, jumpFrame(1, 2.0, 3.12));                  // walking forward and right
++      expect(calls).toEqual(['down ShiftLeft', 'down KeyW', 'down KeyC', 'down Space']);
++      vi.advanceTimersByTime(1500 + 400);
++      expect(calls.slice(-4)).toEqual(['up Space', 'up ShiftLeft', 'up KeyW', 'up KeyC']);
++    } finally { vi.useRealTimers(); }
++  });
++
++  it('STOP and a closed link end a jump at once: no key is left down', async () => {
++    const { emit, calls } = rig(true); emit({ type: 'connected' }); await Promise.resolve();
++    vi.useFakeTimers();
++    try {
++      FakeSocket.last.reply(0x94, jumpFrame(1, 0, -2.0));                    // backward, walking
++      expect(calls).toEqual(['down ShiftLeft', 'down KeyS', 'down Space']);
++      emit({ type: 'disconnected' });
++      expect(calls.slice(3).sort()).toEqual(['up KeyS', 'up ShiftLeft', 'up Space']);
++      const n = calls.length; vi.advanceTimersByTime(5000);
++      expect(calls.length).toBe(n);                                          // nothing fires later
++    } finally { vi.useRealTimers(); }
++  });
++
++  it('is not offered when the client cannot charge a jump', async () => {
++    const listeners: Array<(e: ConnectionEvent) => void> = [];
++    startRynthLink({
++      url: 'ws://127.0.0.1:9191', connection: { on: (l) => { listeners.push(l); }, sendMessage: () => {} },
++      nextActionSequence: () => 1, account: () => 'a', print: () => {}, clientName: 't', webSocket: FakeSocket as never,
++      movement: { keyDown() {}, keyUp() {}, autoRun: () => false, toggleAutoRun() {}, stopMoving() {}, setYaw() {}, runIsDefault: () => true },
++    });
++    listeners.forEach((l) => l({ type: 'connected' })); await Promise.resolve();
++    expect(helloCaps()).toContain('move'); expect(helloCaps()).not.toContain('jump');
 +  });
 +});

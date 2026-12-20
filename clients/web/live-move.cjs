@@ -1,5 +1,6 @@
-// Like live-drive.cjs, then Rynth walks a route: CMDS is a ';' list of chat lines (default '/ra dunnav-explore'), WATCH seconds
-// of position samples follow. ACCT (a new account each run), NAME (a new character name each run), OUT_DIR, CHROME as there.
+// Like live-drive.cjs, then Rynth moves: CMDS is a ';' list of chat lines (default '/ra dunnav-explore'), WATCH seconds of
+// position samples follow, SAMPLE=ms samples the position every 150 ms after each command (for a jump). ACCT (a new account
+// each run), NAME (a new character name each run), OUT_DIR, CHROME as there.
 const { chromium } = require('playwright');
 const S = process.env.OUT_DIR || '.';
 const IN_WORLD = '(() => { const c = window.acDebug && window.acDebug.collisionState && window.acDebug.collisionState(); return !!(c && c.x > 0 && c.loginComplete !== false); })()';
@@ -29,6 +30,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log('start', JSON.stringify(await page.evaluate(POS)));
   for (const cmd of (process.env.CMDS || '/ra dunnav-explore').split(';')) {
     console.log('>>', cmd); await page.evaluate((c) => window.__ac.gameUI.callbacks.onChatSend(c), cmd);
+    if (process.env.SAMPLE) { const pts = []; for (let k = 0; k < Number(process.env.SAMPLE) / 150; k++) { await sleep(150); pts.push(await page.evaluate(POS)); }
+      const r = (f) => { const v = pts.filter(Boolean).map((p) => p[f]); return v.length ? [Math.min(...v), Math.max(...v)] : null; };
+      console.log('   samples', pts.length, 'x', JSON.stringify(r('x')), 'y', JSON.stringify(r('y')), 'z', JSON.stringify(r('z'))); }
     await sleep(1500); chat.splice(0).filter((l) => /RynthAi|RynthNav|Rynth\]/.test(l)).slice(0, 6).forEach((l) => console.log('   ', l.slice(0, 170)));
   }
   const dur = Number(process.env.WATCH || 40);

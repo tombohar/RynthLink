@@ -8,7 +8,7 @@ MIT. Needs Node 22+; `npm install` once for the `ws` package.
 | `bridge.mjs` | WebSocket to TCP, in front of an unmodified `rynth-host`. Adds the token from `link.json`, so the page never sees it, and refuses pages not on its `--origin` list. `--record FILE` writes every frame to a file. `--dat-dir PATH` fills in HELLO's `datDir` when the page sent none (a page can't know where the dats are; Rynth reads spells, terrain and walls from there). |
 | `replay.mjs` | Plays a recording's client side into a running `rynth-host` and checks that Rynth answers with the same frames. |
 | `real-host-run.mjs` | Drives a real `rynth-host` through the bridge with the web link client and a hand-built player (no game, no server), and prints what Rynth says and asks for. Run `npm test` once first (it builds `.build/`). |
-| `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 12 tests). It is not Rynth. |
+| `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 13 tests). It is not Rynth. |
 
 ```bash
 node bridge.mjs --origin http://localhost:3000 --record session.jsonl   # play once with the real client
@@ -86,4 +86,12 @@ The heading convention is checked by that run: RynthAi's Nav turns with `TurnToH
 `FACE` (read in RynthCore's `RemoteSession.cs`; the run's own recording was lost, so the frames were not counted), and
 the character then autoran to each point and arrived within 0.6 to 1.4 yd, which it could not do facing the wrong way.
 
-Still not shown: `JUMP`, movement across a teleport, and a route longer than a few seconds.
+Still not shown: movement across a teleport, and a route longer than a few seconds.
+
+### Jump, live
+
+The client now also offers `jump` (the host's log: `can: move jump`). `/ra jump` (in place) and `/ra jumpw 0 700`
+(a 700 ms forward charge facing north) both ran through RynthAi's `Jumper`, which reported `LaunchJumpWithMotion
+ok=True`. The page's position showed the hop: the height rose 0.7 m on the standing jump, and on the forward jump it
+rose 1.7 m and the body landed 2.7 m north of where it started. No Rynth code was changed or copied for this; the
+client only holds keys and Space the way a player would.
