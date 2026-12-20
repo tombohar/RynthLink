@@ -199,10 +199,10 @@ index 0000000..7bd75a4
 +}
 diff --git a/packages/renderer/src/rynthlink/rynth_link.ts b/packages/renderer/src/rynthlink/rynth_link.ts
 new file mode 100644
-index 0000000..6870082
+index 0000000..2dca011
 --- /dev/null
 +++ b/packages/renderer/src/rynthlink/rynth_link.ts
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,356 @@
 +// ============================================================================
 +//  rynth_link.ts - the RynthLink protocol, client side, for a browser client.
 +//
@@ -233,7 +233,7 @@ index 0000000..6870082
 +export const Frame = {
 +  // client to Rynth
 +  Hello: 0x01, ServerMessage: 0x02, Pose: 0x03, ServerTime: 0x04, Command: 0x05, OwnAction: 0x06,
-+  Selection: 0x07, ReplayBegin: 0x0a, ReplayEnd: 0x0b, ActionResult: 0x0c,
++  Selection: 0x07, ReplayBegin: 0x0a, ReplayEnd: 0x0b, ActionResult: 0x0c, ClientChat: 0x0e, BodyState: 0x0f,
 +  // Rynth to client
 +  HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84,
 +  Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94, Select: 0xa0,
@@ -378,6 +378,32 @@ index 0000000..6870082
 +    if (!first || !this.commandPrefixes.some((p) => p.toLowerCase() === first)) return false;
 +    this.send(Frame.Command, new TextEncoder().encode(line));
 +    return true;
++  }
++
++  /**
++   * A line the client itself put in the chat window that did not come from a server message (its own refusals
++   * and notices; proposed 0.7). Sends nothing unless you offered `client_chat` and this Rynth lists it in its features.
++   */
++  clientChat(chatType: number, text: string): void {
++    if (!this.canSend('client_chat')) return;
++    const t = new TextEncoder().encode(text);
++    const b = new Uint8Array(4 + t.length);
++    new DataView(b.buffer).setUint32(0, chatType >>> 0, true);
++    b.set(t, 4);
++    this.send(Frame.ClientChat, b);
++  }
++
++  private busy = -1;
++
++  /** Whether the character's body is in a motion you won't start an action over (proposed 0.7). Repeats are dropped; needs `body_state`. */
++  bodyBusy(busy: boolean): void {
++    if ((busy ? 1 : 0) === this.busy || !this.canSend('body_state')) return;
++    this.busy = busy ? 1 : 0;
++    this.send(Frame.BodyState, Uint8Array.of(this.busy));
++  }
++
++  private canSend(feature: string): boolean {
++    return this.state === 'ready' && (this.o.capabilities ?? []).includes(feature) && this.features.includes(feature);
 +  }
 +
 +  /** What became of the action Rynth numbered `id` (capability `action_results`). Pending is ignored. */

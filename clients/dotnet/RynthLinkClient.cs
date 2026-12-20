@@ -31,7 +31,7 @@ public static class Frames
     // client to Rynth
     public const byte Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
         OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09,
-        ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C, Camera = 0x0D;
+        ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C, Camera = 0x0D, ClientChat = 0x0E, BodyState = 0x0F;
 
     // Rynth to client
     public const byte HelloAck = 0x81, SendAction = 0x82, Print = 0x83, SendActionTracked = 0x84,
@@ -42,7 +42,8 @@ public static class Frames
     public const byte ShapeLine = 1, ShapeRing = 2, ShapeTriangle = 3;
 
     /// <summary>Optional things Rynth can do, listed in HELLO_ACK's "features".</summary>
-    public const string FeatureReplay = "replay", FeatureActionResults = "action_results";
+    public const string FeatureReplay = "replay", FeatureActionResults = "action_results",
+        FeatureClientChat = "client_chat", FeatureBodyState = "body_state";
 
     /// <summary>UI_INPUT event kinds.</summary>
     public const byte InputMousePos = 1, InputMouseButton = 2, InputWheel = 3, InputKey = 4, InputChar = 5, InputFocusLost = 6;
@@ -467,6 +468,38 @@ public sealed class LinkClient : IDisposable
     }
 
     public void Selection(uint objectId) => SendU32(Frames.Selection, objectId);
+
+    // ── what only the client knows (proposed 0.7; Rynth lists these in "features" once it reads them) ──
+
+    /// <summary>
+    /// A line the client itself put in the chat window that did not come from a server message (its own
+    /// refusals and notices). Never one that arrived as a server message, or one Rynth printed. Sends nothing
+    /// unless you offered "client_chat" and this Rynth lists it in its features.
+    /// </summary>
+    public void ClientChat(uint chatType, string text)
+    {
+        if (!Ready || !_capabilities.Contains(Frames.FeatureClientChat) || !_features.Contains(Frames.FeatureClientChat)) return;
+        byte[] t = Encoding.UTF8.GetBytes(text);
+        var b = new byte[4 + t.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(b, chatType);
+        t.CopyTo(b, 4);
+        _link.Send(Frames.ClientChat, b);
+    }
+
+    private int _busy = -1;
+
+    /// <summary>
+    /// Whether the character's body is in a motion the client won't start an action over (a cast, a swing).
+    /// Call it when that changes; repeats are dropped. Sends nothing unless you offered "body_state" and this
+    /// Rynth lists it in its features.
+    /// </summary>
+    public void BodyBusy(bool busy)
+    {
+        if ((busy ? 1 : 0) == _busy) return;
+        if (!Ready || !_capabilities.Contains(Frames.FeatureBodyState) || !_features.Contains(Frames.FeatureBodyState)) return;
+        _busy = busy ? 1 : 0;
+        _link.Send(Frames.BodyState, new[] { (byte)_busy });
+    }
 
     /// <summary>
     /// What became of the action Rynth numbered <paramref name="id"/> (capability "action_results"). Called for you

@@ -1,4 +1,4 @@
-# RynthLink protocol, version 1 (draft 0.6)
+# RynthLink protocol, version 1 (draft 0.7)
 
 Implemented by `rynth-host` (RynthHost, Rynth's side) and the files in `clients/`. Type numbers and layouts may
 still change after the first real client.
@@ -21,6 +21,13 @@ Draft 0.6 changes no frame. It writes down what a second, independent link clien
 when it doesn't know the account yet, which actions are the player's own, how a client answers an action later,
 what a replay should keep, two action types the table was missing, and what a slow renderer may skip. Marked
 **Proposed 0.6** where it adds behaviour. The C# and C++ client files get the matching `ActionResult` call.
+
+Draft 0.7 adds three optional frames, marked **Proposed 0.7**, for things the second link client could tell
+Rynth that this protocol had no way to carry: the client's own chat lines (`client_chat`), whether the
+character's body is busy (`body_state`) and the rectangles of Rynth's windows (`ui_rects`). **Rynth does not
+use them yet**: a type it doesn't know is ignored, so a client may implement them early, but the client files
+send them only once Rynth lists the name in HELLO_ACK's `features`, so they do nothing until Rynth is built to
+read them. Nothing existing changes.
 
 ## Roles
 
@@ -71,6 +78,8 @@ One connection per game session. Several clients on one PC means one connection 
 | `0x0A` | REPLAY_BEGIN | empty (proposed 0.4) | `replay` |
 | `0x0B` | REPLAY_END | empty (proposed 0.4) | `replay` |
 | `0x0C` | ACTION_RESULT | `u32 id`, `u8 status`, `u32 code` (proposed 0.4) | `action_results` |
+| `0x0E` | CLIENT_CHAT | `u32 chatType`, UTF-8 text (proposed 0.7) | `client_chat` |
+| `0x0F` | BODY_STATE | `u8 busy` (proposed 0.7) | `body_state` |
 | `0x0D` | CAMERA | `u32 landblock`, `f32` x 16 view-projection, `f32 width height` (proposed 0.5) | `draw3d` |
 
 ```json
@@ -129,6 +138,7 @@ One connection per game session. Several clients on one PC means one connection 
 | `0xA0` | SELECT | `u32 objectId` | `select` |
 | `0xB0` | UI_TEXTURE | `u64 id`, `u8 op`, then for a set `u16 w h` and RGBA bytes | `ui` |
 | `0xB1` | UI_FRAME | draw data (see Panels) | `ui` |
+| `0xB2` | UI_RECTS | `u32 seq`, `u32 count`, then `count` x `f32 x0 y0 x1 y1` (proposed 0.7) | `ui_rects` |
 | `0xC0` | DRAW3D | `u32 landblock`, `u32 count`, shapes (see Shapes in the world; proposed 0.5) | `draw3d` |
 
 Ignore a type you don't know.
@@ -255,6 +265,28 @@ Known limits:
 - `UI_FRAME` carries the capture flags only. A client that needs to know each window's
   rectangle can hit-test the triangles it last received; a per-window rectangle list is the
   next addition if clicks at window edges misroute.
+
+## Things only the client knows (proposed 0.7)
+
+Each is gated twice: the client lists the capability in HELLO, and sends only after Rynth lists the same name
+in HELLO_ACK's `features`. Rynth lists none of them yet.
+
+- **`client_chat`, CLIENT_CHAT:** a line the client itself put in the chat window that did not come from a
+  server message: its own refusals and notices ("you are too far away", "you can't do that now"). Rynth then
+  sees what the player saw, which the server's messages don't carry. `chatType` is the game's chat type
+  number. Never send a line that arrived as a server message (Rynth reads those from `SERVER_MESSAGE`), and
+  never one Rynth printed with `PRINT`.
+- **`body_state`, BODY_STATE:** `busy` is 1 while the character's body is in a motion the client won't start
+  an action over (a cast, an attack swing, a stance change) and 0 when it is free. Send it when it changes, and
+  once when the session starts. Rynth can then hold an action until the body is free, instead of sending it and
+  being told "You're too busy" (`0x001D`).
+- **`ui_rects`, UI_RECTS (Rynth to client):** with `ui`, the rectangle of each of Rynth's windows, in the same
+  pixels as UI_VIEW, front window last, sent when they change and before the UI_FRAME they belong to. A client
+  that hit-tests a click against the triangles can use it instead; this replaces the "per-window rectangle
+  list" that Panels called the next addition.
+
+Not specified, because no Rynth plugin would read them: the game's own pages and shortcuts, the radar's place and
+the world's light. They stay the client's business.
 
 ## Late attach (capability `replay`, proposed 0.4)
 
@@ -408,6 +440,9 @@ How 0.3 behaves, written down:
 | `replay` | Connecting after world entry, or after a Rynth restart, without a relog (proposed 0.4) |
 | `action_results` | Rynth learns when the client won't start an action (proposed 0.4) |
 | `draw3d` | Route lines and rings in the world, RynthVision's overlay, labels over things (proposed 0.5) |
+| `client_chat` | Rynth sees the client's own refusals and notices (proposed 0.7, not used yet) |
+| `body_state` | Rynth holds an action while the body is busy, instead of being told "too busy" (proposed 0.7, not used yet) |
+| `ui_rects` | Each Rynth window's rectangle, for hit-testing (proposed 0.7, not used yet) |
 
 Without `move` or `jump`, plugins are told those calls failed.
 
@@ -425,7 +460,5 @@ client's memory for the fellowship and the game clock. That is RynthHost's work;
 maker has nothing to do for it.
 3. What does `thickness` in a DRAW3D line or ring mean: the full width, or half of it? SPEC.md doesn't say and
    renderers may read it differently.
-4. The other design's host offers things this protocol has no frame for: the client's own chat lines (so Rynth
-   sees the client's refusals), whether the character's body is busy with a motion, what the player clicked
-   in the world, the game's pages and shortcuts, the radar's place, world light, and each window's rectangle.
-   Each could be an optional capability. None is specified until `rynth-host` would use it.
+4. The three frames in Things only the client knows are specified from what the other design's host offers, not
+   from a Rynth that reads them. Whether Rynth wants them in this form, or at all, is its call.

@@ -10,10 +10,10 @@ import { RynthLink, ActionStatus } from '../.build/rynth_link.js';
 const ORIGIN = 'https://client.example';
 const until = async (f, ms = 3000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 10)); } };
 
-async function rig(extra = {}) {
+async function rig(extra = {}, hostOpts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rynth-'));
   const linkJson = path.join(dir, 'link.json');
-  const host = await startMockHost({ linkJson });
+  const host = await startMockHost({ linkJson, ...hostOpts });
   const bridge = await startBridge({ port: 0, origins: [ORIGIN], linkJson, ...extra });
   return { host, bridge, done: async () => { await bridge.close(); await host.close(); } };
 }
@@ -163,5 +163,75 @@ test('without sendActionTracked the link does not offer action_results and still
   assert.ok(!r.host.seen.hellos[0].capabilities.includes('action_results'));
   link.serverMessage(playerCreate);
   await until(() => calls.actions.length === 1);
+  link.close(); await r.done();
+});
+
+// ── record and replay ────────────────────────────────────────────────────────
+import { replay } from '../replay.mjs';
+
+test('a recorded session replays into a fresh host and Rynth asks for the same things; a changed host is caught', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rynth-rec-'));
+  const recFile = path.join(dir, 'session.jsonl');
+  // 1. Record: a client plays a short session through the bridge.
+  let r = await rig({ record: recFile }); const calls = { actions: [], prints: [] };
+  const link = newLink(r, calls);
+  link.connect(); link.serverMessage(Uint8Array.from([0x58, 0xF6, 0, 0, 1]));
+  link.serverMessage(playerCreate);
+  await until(() => calls.actions.length === 1 && calls.prints.length === 1);
+  link.pose(0xA9B40010, 1, 2, 3, 1, 0, 0, 0, true);
+  assert.equal(link.tryCommand('/ra help'), true);
+  await until(() => calls.prints.length === 2);
+  link.close(); await r.done();
+  const lines = fs.readFileSync(recFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(lines.some((l) => l.dir === 'r2c'), 'Rynth\'s answers were recorded');
+  assert.ok(!fs.readFileSync(recFile, 'utf8').includes(r.host.token), 'the token is never written to a recording');
+
+  // 2. Replay against a new host that behaves the same: identical.
+  r = await rig();
+  let res = await replay({ recording: recFile, linkJson: r.host.linkJson, settleMs: 150 });
+  assert.equal(res.ok, true, res.diff);
+  assert.equal(res.sent, lines.filter((l) => l.dir === 'c2r').length);
+  assert.ok(res.expected >= 4);
+  assert.equal(r.host.seen.hellos[0].token, r.host.token, 'the replay used the new host\'s token');
+  await r.done();
+
+  // 3. Replay against a host whose Rynth now behaves differently: caught, and says where.
+  r = await rig({}, { printText: 'Rynth: changed' });
+  res = await replay({ recording: recFile, linkJson: r.host.linkJson, settleMs: 150 });
+  assert.equal(res.ok, false);
+  assert.match(res.diff, /differs/);
+  await r.done();
+});
+
+test('client_chat and body_state: sent only when offered AND Rynth lists them; repeats of body state are dropped', async () => {
+  // Offered, and Rynth lists them: they arrive.
+  let r = await rig(); const calls = { actions: [], prints: [] };
+  let link = newLink(r, calls, { capabilities: ['client_chat', 'body_state'] });
+  link.connect(); await until(() => link.ready);
+  link.clientChat(7, 'You are too far away.');
+  link.bodyBusy(true); link.bodyBusy(true); link.bodyBusy(false);
+  await until(() => r.host.seen.bodyStates.length === 2);
+  assert.deepEqual(r.host.seen.clientChat, [{ type: 7, text: 'You are too far away.' }]);
+  assert.deepEqual(r.host.seen.bodyStates, [1, 0]);
+  link.close(); await r.done();
+
+  // Offered, but this Rynth lists neither (today's Rynth): nothing is sent.
+  r = await rig({}, { features: [] });
+  link = newLink(r, calls, { capabilities: ['client_chat', 'body_state'] });
+  link.connect(); await until(() => link.ready);
+  link.clientChat(7, 'x'); link.bodyBusy(true);
+  link.serverMessage(playerCreate);
+  await until(() => r.host.seen.serverMessages.length === 1);   // later traffic got there, so earlier would have too
+  assert.equal(r.host.seen.clientChat.length + r.host.seen.bodyStates.length, 0);
+  link.close(); await r.done();
+
+  // Rynth lists them, but the client never offered: nothing is sent.
+  r = await rig();
+  link = newLink(r, calls);
+  link.connect(); await until(() => link.ready);
+  link.clientChat(7, 'x'); link.bodyBusy(true);
+  link.serverMessage(playerCreate);
+  await until(() => r.host.seen.serverMessages.length === 1);
+  assert.equal(r.host.seen.clientChat.length + r.host.seen.bodyStates.length, 0);
   link.close(); await r.done();
 });

@@ -20,7 +20,7 @@ frames.
 | File | What |
 |---|---|
 | [rynth_link.ts](rynth_link.ts) | The link client for a page, a Web Worker or Node 22+. One file, no dependencies, a global `WebSocket`. Same frames as SPEC.md. |
-| [../../tools/web-bridge](../../tools/web-bridge) | `bridge.mjs`: WebSocket to TCP, so a browser can reach `rynth-host` unchanged. Adds the token from `link.json` and refuses pages not on its origin list. `mock-host.mjs` and the tests. |
+| [../../tools/web-bridge](../../tools/web-bridge) | `bridge.mjs`: WebSocket to TCP, so a browser can reach `rynth-host` unchanged. Adds the token from `link.json` and refuses pages not on its origin list. Also `--record`, `replay.mjs` (replay a recorded session into `rynth-host` and compare its answers), `mock-host.mjs` and the tests. |
 | [dreamweave-web-poc.patch](dreamweave-web-poc.patch) | The hooks for webAC / DreamWeave Web (`Awful-Waffle-Rofl/dreamweave-web`): 22 lines in `main.ts`, 3 in `MovementSync.ts`, a glue module and a test. Nothing in `@ac/network` changes. |
 
 ## Run it
@@ -45,10 +45,10 @@ DreamWeave's owner has agreed to ship. The DreamWeave CSP's `connect-src` would 
 
 ## Tested
 
-- `cd tools/web-bridge && npm test`: 8 tests. The link client talks over a real WebSocket to the real bridge,
+- `cd tools/web-bridge && npm test`: 10 tests. The link client talks over a real WebSocket to the real bridge,
   which talks over TCP to the stand-in host. Covers the token being filled in by the bridge (and not taken from
   the page), messages queued before the socket opens arriving in order and after HELLO, pose, clock,
-  commands, a wrong or missing `Origin` being refused, no Rynth running, and action results answered at once or later.
+  commands, a wrong or missing `Origin` being refused, no Rynth running, action results answered at once or later, a recorded session replaying into a fresh host (and a changed host being caught), and the 0.7 frames being sent only when offered and listed.
 - In the web client: `tests/verify-rynthlink-tap.ts` (6 tests) checks the rebuilt wire bytes against the real
   serializer, that an action Rynth asks for goes out with the client's own sequence number and queue, and that
   `/ra` lines go to Rynth. `tsc --noEmit` over the whole client is clean with the patch.

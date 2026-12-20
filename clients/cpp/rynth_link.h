@@ -145,7 +145,7 @@ constexpr int Protocol = 1;
 constexpr uint32_t MaxLength = 16u * 1024 * 1024;
 constexpr uint8_t Hello = 0x01, ServerMessage = 0x02, Pose = 0x03, ServerTime = 0x04, Command = 0x05,
                   OwnAction = 0x06, Selection = 0x07, UiView = 0x08, UiInput = 0x09,
-                  ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C, Camera = 0x0D;
+                  ReplayBegin = 0x0A, ReplayEnd = 0x0B, ActionResult = 0x0C, Camera = 0x0D, ClientChat = 0x0E, BodyState = 0x0F;
 constexpr uint8_t HelloAck = 0x81, SendAction = 0x82, Print = 0x83, SendActionTracked = 0x84,
                   Key = 0x90, AutoRun = 0x91, Stop = 0x92, Face = 0x93, Jump = 0x94, Select = 0xA0,
                   UiTexture = 0xB0, UiFrame = 0xB1, Draw3D = 0xC0;
@@ -296,6 +296,28 @@ public:
         Send(frames::OwnAction, b.data(), b.size());
     }
 
+    /// A line the client itself put in the chat window that did not come from a server message (its own refusals
+    /// and notices; proposed 0.7). Never one that arrived as a server message, or one Rynth printed. Sends nothing
+    /// unless you offered "client_chat" and this Rynth lists it in its features.
+    void ClientChat(uint32_t chatType, const std::string& text) {
+        if (!ready_ || !Has(capabilities_, "client_chat") || !Has(features_, "client_chat")) return;
+        std::vector<uint8_t> b(4 + text.size());
+        std::memcpy(b.data(), &chatType, 4);
+        if (!text.empty()) std::memcpy(b.data() + 4, text.data(), text.size());
+        Send(frames::ClientChat, b.data(), b.size());
+    }
+
+    /// Whether the character's body is in a motion you won't start an action over (a cast, a swing; proposed 0.7).
+    /// Call it when that changes; repeats are dropped. Sends nothing unless you offered "body_state" and this
+    /// Rynth lists it in its features.
+    void BodyBusy(bool busy) {
+        if (int(busy) == busy_) return;
+        if (!ready_ || !Has(capabilities_, "body_state") || !Has(features_, "body_state")) return;
+        busy_ = int(busy);
+        const uint8_t b = busy ? 1 : 0;
+        Send(frames::BodyState, &b, 1);
+    }
+
     /// What became of the action Rynth numbered `id` (capability "action_results"). Called for you when
     /// SendActionTrackedId returns a status; call it yourself for one that returned ActionStatus::Pending,
     /// once you know. Does nothing for Pending.
@@ -438,6 +460,7 @@ private:
     bool started_ = false, ready_ = false, autoRun_ = false, replaying_ = false;
     std::set<uint32_t> held_;
     std::vector<std::string> prefixes_, capabilities_, features_, plugins_, optionalPlugins_;
+    int busy_ = -1;   // BodyBusy's last value sent
     std::vector<uint8_t> in_, out_, input_;
     std::string error_;
 

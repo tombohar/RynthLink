@@ -85,7 +85,18 @@ the tests that ship with Rynth.
 | 39 | Feed an event the client's own stream gives without its `0xF7B0` envelope | Rynth sees it as the same event as one the server sent whole |
 | 40 | Reload or restart the client mid-session, and restart `rynth-host` mid-session | With `replay`, Rynth rebuilds the world each time and no relog is asked for |
 
-A stronger test than a checklist is a recording: log each tick's server messages and a digest of what Rynth
-believes (objects, vitals, inventory), play the messages into the link client with no game, and compare the
-digests between runs. The other bridge's `Recording.cs`, `ReplayHost.cs` and `Compare.cs` do this; RynthLink has
-no such harness yet.
+A stronger test than a checklist is a recording. `tools/web-bridge` can record a session
+(`node bridge.mjs --origin ... --record session.jsonl`), and `node replay.mjs session.jsonl` plays the
+client's side of it into a running `rynth-host` with no game and checks that Rynth answers with the same
+frames, byte for byte, in the same order (what it prints, which actions it asks for, which keys it holds;
+its window pictures are left out). A change in Rynth, a plugin or the link shows up as the first frame that
+differs. It is tested against a stand-in host only; the other bridge's `Recording.cs`, `ReplayHost.cs` and
+`Compare.cs` do a stronger version that also compares a digest of Rynth's world. Recordings hold the whole session,
+chat and account name included, so keep them private.
+
+## Proposed 0.7 (Rynth does not read these yet)
+
+| # | Do | Pass when |
+|---|---|---|
+| 41 | Offer `client_chat` and `body_state` to a Rynth that lists neither | Nothing extra is sent and nothing breaks |
+| 42 | Same, to a Rynth that lists both: refuse an action in the client, then cast | Rynth gets the refusal line, and `busy` 1 then 0 around the cast |
