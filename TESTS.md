@@ -74,3 +74,29 @@ the tests that ship with Rynth.
 | 33 | Type `/rynth off` and a plugin's name, then reconnect | It stops at once and isn't in HELLO_ACK's `plugins` next time; `/rynth on` brings it back |
 | 34 | Offer `draw3d`, send CAMERA, start a route with RynthAi | The route's lines and rings are drawn on the ground where they belong, also across a landblock edge |
 | 35 | Offer `draw3d` and ask for RynthVision; walk near a steep slope and water | RynthVision's slope and water overlay lines up with the terrain |
+
+## Added in draft 0.6 (written from a second client's experience; not run live)
+
+| # | Do | Pass when |
+|---|---|---|
+| 36 | With `own_actions`, let Rynth cast a spell, then cast one by hand | Rynth gets one `OWN_ACTION` (the hand cast), not two |
+| 37 | With `action_results`, queue an action Rynth asked for and fail it after the call returned (`Pending`, then `ActionResult`) | Rynth gets the refusal, and the call that asked fails soon after |
+| 38 | Connect before the account name is known, then log in | `HELLO` carries the account (or none after a bounded wait), and the session's first messages still arrived |
+| 39 | Feed an event the client's own stream gives without its `0xF7B0` envelope | Rynth sees it as the same event as one the server sent whole |
+| 40 | Reload or restart the client mid-session, and restart `rynth-host` mid-session | With `replay`, Rynth rebuilds the world each time and no relog is asked for |
+
+A stronger test than a checklist is a recording. `tools/web-bridge` can record a session
+(`node bridge.mjs --origin ... --record session.jsonl`), and `node replay.mjs session.jsonl` plays the
+client's side of it into a running `rynth-host` with no game and checks that Rynth answers with the same
+frames, byte for byte, in the same order (what it prints, which actions it asks for, which keys it holds;
+its window pictures are left out). A change in Rynth, a plugin or the link shows up as the first frame that
+differs. It was run against a stand-in host in `npm test`, and once against a real `rynth-host` on a hand-built session (same answers twice), and once live (web client, local ACE, real `rynth-host`; see tools/web-bridge/README.md); the other bridge's `Recording.cs`, `ReplayHost.cs` and
+`Compare.cs` do a stronger version that also compares a digest of Rynth's world. Recordings hold the whole session,
+chat and account name included, so keep them private.
+
+## Proposed 0.7 (Rynth does not read these yet)
+
+| # | Do | Pass when |
+|---|---|---|
+| 41 | Offer `client_chat` and `body_state` to a Rynth that lists neither | Nothing extra is sent and nothing breaks |
+| 42 | Same, to a Rynth that lists both: refuse an action in the client, then cast | Rynth gets the refusal line, and `busy` 1 then 0 around the cast |

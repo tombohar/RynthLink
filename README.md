@@ -7,7 +7,7 @@ RynthLink is two things. This repository is the client maker's half: the protoco
 checklist, and the link client files to copy. Rynth's half is **RynthHost**, a separate program in
 RynthCore that runs RynthAi and the other plugins for the client.
 
-**Status (draft 0.4, 2026-12-09):** the first version is built and tested offline, including inside
+**Status (draft 0.6, 2026-12-20; the proven results below are from 0.4):** the first version is built and tested offline, including inside
 AC:Unreal, a client someone else wrote, and has run once against a live ACE server (a buff). Rynth's own
 windows draw inside AC:Unreal too. The protocol can still change after a second client uses it.
 See [Proven and not proven](#proven-and-not-proven).
@@ -53,6 +53,7 @@ Take one file, depending on the client's language:
 |---|---|
 | C++17, Windows | [clients/cpp/rynth_link.h](clients/cpp/rynth_link.h) ([example.cpp](clients/cpp/example.cpp) runs without a game) |
 | C# (.NET 8 or newer) | [clients/dotnet/RynthLinkClient.cs](clients/dotnet/RynthLinkClient.cs) |
+| TypeScript, in a browser | DreamWeave Web has its own (in its repo). A small reference one: [clients/web/rynth_link.ts](clients/web/rynth_link.ts), over a WebSocket to [tools/web-bridge](tools/web-bridge) ([notes](clients/web/README.md)) |
 | Anything else | A TCP socket and [SPEC.md](SPEC.md) |
 
 Then connect it to the client in these places:
@@ -117,7 +118,7 @@ host asks its network session for 35 things:
 
 | Count | What | With a link client |
 |---|---|---|
-| 21 | Use, cast, attack, move an item, wield, tell and so on (22 action types, listed in [SPEC.md](SPEC.md#action-types)) | One job: send this action. Rynth builds the bytes. |
+| 21 | Use, cast, attack, move an item, wield, tell and so on (24 action types, listed in [SPEC.md](SPEC.md#action-types)) | One job: send this action. Rynth builds the bytes. |
 | 5 | Movement key, autorun, stop, turn, jump | The link client uses the client's controls |
 | 1 | The server's clock | The link client passes it on |
 | 8 | World objects, chat, run speed, login state, timers | Rynth works these out itself |
@@ -185,5 +186,6 @@ Not proven:
 
 - [SPEC.md](SPEC.md): the protocol
 - [TESTS.md](TESTS.md): what a link client has to pass
-- [clients/](clients): the client side, ready to copy
+- [clients/](clients): the client side, ready to copy (C++, C#, TypeScript for browsers, an Unreal renderer)
+- [tools/web-bridge](tools/web-bridge): WebSocket to TCP, for a browser client
 - [LICENSE](LICENSE): MIT, for the protocol spec and the client files
