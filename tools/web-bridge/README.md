@@ -1,6 +1,6 @@
 # web-bridge
 
-Four small tools for a RynthLink client that runs in a browser, or for testing any link client without a game.
+Small tools for a RynthLink client that runs in a browser, or for testing any link client without a game.
 MIT. Needs Node 22+; `npm install` once for the `ws` package.
 
 | File | What |
@@ -14,6 +14,14 @@ MIT. Needs Node 22+; `npm install` once for the `ws` package.
 node bridge.mjs --origin http://localhost:3000 --record session.jsonl   # play once with the real client
 node replay.mjs session.jsonl                                           # later, with rynth-host running
 ```
+
+## With DreamWeave Web
+
+DreamWeave's own client dials `ws://127.0.0.1:9191` with an empty token, which is this bridge's default port and what
+it fills in. Run `node bridge.mjs --origin <the page's origin>` (for a local dev page, `http://localhost:3000`) next to a
+running `rynth-host`. **Not yet tried with DreamWeave's client**: its tests use a stand-in for Rynth, and its docs say a
+live check with the real Rynth is still to come. Two differences to watch: it sends one whole frame per message and reads
+the stream in chunks cut anywhere (this bridge copes with both), and it only honours the chat prefixes it lists.
 
 `replay.mjs` exits 0 when Rynth answered the same, 1 when it did not (it says which frame differs), 2 when it
 could not run. A recording holds the whole session, chat and account name included: keep it private. The HELLO is
@@ -48,8 +56,9 @@ stand-in host was changed on purpose, in `npm test`).
 Done once, in this container, with the real pieces end to end: ACE (built from ACEmulator/ACE, .NET 10) on MariaDB
 with the ACE-World-16PY database v0.9.296; the web client (webAC edition, `?ace&agent&rynth=ws://127.0.0.1:7777`) in
 headless Chromium on its own Vite server and its own `ws-tcp-bridge` to ACE; `bridge.mjs` with `--record`; and the
-real `rynth-host` with RynthAi and RynthNav. `clients/web/live-drive.cjs` creates a character, enters the world and
-types `/ra help`, `/rynth` and `/ra start` into the chat box.
+real `rynth-host` with RynthAi and RynthNav. A script drove the page: it created a character, entered the world and
+typed `/ra help`, `/rynth` and `/ra start` into the chat box. (The page was a web client with a small patch of mine, since
+removed: DreamWeave Web has its own RynthLink client now, and that one has not had this run.)
 
 What came back, all through the page's own chat window:
 
@@ -76,7 +85,7 @@ character: a four-point `Once` route (a 2-yard square, written by hand as `NavPr
 folder) was loaded with `/ra nav load walk`, then `/ra start` and `/ra nav restart` (navigation is off until the
 route is restarted). The host's own log shows RynthAi's Nav turning to headings and holding autorun, then
 `arrived at [0] ... advance [0]->[1]` through `[3]` and `Once route complete (4 pts)`; the page's position moved a
-few metres while it ran (`clients/web/live-move.cjs`).
+few metres while it ran (driven by the same kind of script).
 
 Two things that look like faults and are not: `/ra dunnav*` (dungeon navigation) answers `Cell dat not loaded -
 raycast system must be initialized first` under `rynth-host` today, so the route was hand-made; and the

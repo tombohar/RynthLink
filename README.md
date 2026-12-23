@@ -53,7 +53,7 @@ Take one file, depending on the client's language:
 |---|---|
 | C++17, Windows | [clients/cpp/rynth_link.h](clients/cpp/rynth_link.h) ([example.cpp](clients/cpp/example.cpp) runs without a game) |
 | C# (.NET 8 or newer) | [clients/dotnet/RynthLinkClient.cs](clients/dotnet/RynthLinkClient.cs) |
-| TypeScript, in a browser | [clients/web/rynth_link.ts](clients/web/rynth_link.ts), over a WebSocket to [tools/web-bridge](tools/web-bridge) ([notes](clients/web/README.md)) |
+| TypeScript, in a browser | DreamWeave Web has its own (in its repo). A small reference one: [clients/web/rynth_link.ts](clients/web/rynth_link.ts), over a WebSocket to [tools/web-bridge](tools/web-bridge) ([notes](clients/web/README.md)) |
 | Anything else | A TCP socket and [SPEC.md](SPEC.md) |
 
 Then connect it to the client in these places:
