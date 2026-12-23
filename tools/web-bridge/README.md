@@ -19,9 +19,29 @@ node replay.mjs session.jsonl                                           # later,
 
 DreamWeave's own client dials `ws://127.0.0.1:9191` with an empty token, which is this bridge's default port and what
 it fills in. Run `node bridge.mjs --origin <the page's origin>` (for a local dev page, `http://localhost:3000`) next to a
-running `rynth-host`. **Not yet tried with DreamWeave's client**: its tests use a stand-in for Rynth, and its docs say a
-live check with the real Rynth is still to come. Two differences to watch: it sends one whole frame per message and reads
-the stream in chunks cut anywhere (this bridge copes with both), and it only honours the chat prefixes it lists.
+running `rynth-host`. Give the browser's "local network access" permission to the page's origin (a player clicks Allow).
+Tick **Connect Rynth** in Settings, or set `localStorage['dw.rynthLink'] = '1'` before the page loads.
+
+**Run for real, 2026-12-23** (DreamWeave Web `6580323`, unmodified, DreamWeave edition, test build; a real `rynth-host`
+with RynthAi and RynthNav behind this bridge; a local ACEmulator server):
+
+- The page linked at character select; the host log read `DreamWeave Web, account ..., can: move jump select own_actions action_results`.
+- `/ra help` and `/rynth` typed into the chat box reached Rynth and its replies came back as `[Rynth...]` lines (117 lines for `/ra help`).
+- RynthAi built its profile from the real pack and `/ra start` began its macro.
+- **A four-point Nav route ran to its end**: the host log says `Once route complete (4 pts)`, and the position the client
+  sent changed by about 2.5 m on the way.
+- `/ra jump` and `/ra jumpw 0 700` were accepted (`Start jump`), and the character moved 2 m north.
+
+**What it needed from the server.** DreamWeave's client keeps Rynth paused until the server answers its own
+"AutoPlayZone" question (`0x44570005` subscribe, `0x44570006` update: `u32 version 1, u32 flags`, bit 0 = in a Thread).
+**Stock ACEmulator does not answer, and then nothing moves**: Rynth's keys arrive and are dropped, and the page prints
+"Rynth is waiting for the server to say whether you are in a Thread." Chat commands still work in that state. The
+server in the run above had a 20-line handler that answers "version 1, flags 0" (not in a Thread), added only for the
+test and not committed. Anyone who runs DreamWeave's client against a plain ACE needs the same.
+
+**Not shown:** more than a few seconds of walking, a fight or loot, a cast chosen by Rynth beyond the buff above,
+movement across a teleport, Thread handling, the Settings icon and the browser permission prompt (the test grants the
+permission), a public server, Firefox or Edge.
 
 `replay.mjs` exits 0 when Rynth answered the same, 1 when it did not (it says which frame differs), 2 when it
 could not run. A recording holds the whole session, chat and account name included: keep it private. The HELLO is

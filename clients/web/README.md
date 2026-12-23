@@ -24,9 +24,9 @@ bridge as a Node script. DreamWeave's docs say the same thing will be built into
 is the stopgap and the reference for what the built-in one must do. What the owner asked of Rynth's author is listed
 in `docs/superpowers/specs/2026-12-21-rynthlink-phase1-design.md` in that repo ("Needed from Rynth's author").
 
-## What was learned with the earlier patch
+## Run against DreamWeave's own client
 
-On a local ACE server the patched client reached a real `rynth-host` through the bridge and Rynth walked, jumped,
-cast and answered commands through it. That run, and what it did and did not show, is written up in
-[tools/web-bridge/README.md](../../tools/web-bridge/README.md). The client side of it was the earlier patch, not
-DreamWeave's own client, so DreamWeave's client still needs its own live check against a real `rynth-host`.
+On 2026-12-23 DreamWeave's unmodified client (`6580323`) linked to a real `rynth-host` through
+[tools/web-bridge](../../tools/web-bridge) on a local ACE server: chat commands, a Nav route walked to its end, and a
+jump. It needs a server that answers DreamWeave's Thread-zone question. The details, and what was not shown, are in
+[tools/web-bridge/README.md](../../tools/web-bridge/README.md#with-dreamweave-web).
