@@ -12,6 +12,8 @@
 #   RYNTH_PORT       the bridge's port (default 9191: the page dials ws://127.0.0.1:9191)
 #   RYNTH_DAT_DIR    the game's dat folder, filled into HELLO's datDir when the page sends none
 #   RYNTH_HOST_ARGS  extra arguments for rynth-host
+#   RYNTH_RECORD     a file for the bridge's --record (the live check never sets it: a recording holds chat and account names)
+# RYNTH_HOST_CMD and RYNTH_PLUGINS must use absolute paths: the host starts inside suite/.
 # Needs Node 22+ and `npm install` once in this folder.
 #
 # `suite/` beside this script is emptied at every start; rynth-host is told to use it, so RynthAi reads its profiles there.
@@ -37,17 +39,21 @@ plugins=(); IFS=: read -ra dlls <<<"$RYNTH_PLUGINS"
 for d in "${dlls[@]}"; do [ -f "$d" ] || { echo "run-rynth: plugin not found: $d" >&2; exit 2; }; plugins+=(--plugin "$d"); done
 
 pids=()
+# Children die with this script even when it is killed outright (SIGKILL), where the kernel offers pdeathsig.
+die_with_me=(); command -v setpriv >/dev/null 2>&1 && die_with_me=(setpriv --pdeathsig KILL)
 stop() { trap - EXIT INT TERM; for p in "${pids[@]}"; do kill -TERM "$p" 2>/dev/null; done; sleep 1; for p in "${pids[@]}"; do kill -KILL "$p" 2>/dev/null; done; wait 2>/dev/null; exit "${1:-0}"; }
 trap 'stop 143' TERM; trap 'stop 130' INT; trap 'stop 0' EXIT
 
+# The host runs inside suite/: RynthNav makes a folder named after a Windows path in its working directory.
 # shellcheck disable=SC2086
-$RYNTH_HOST_CMD "${plugins[@]}" --discovery "$link" --suite-dir "$suite" ${RYNTH_HOST_ARGS:-} >"$hostlog" 2>&1 &
+(cd "$suite" && exec "${die_with_me[@]}" $RYNTH_HOST_CMD "${plugins[@]}" --discovery "$link" --suite-dir "$suite" ${RYNTH_HOST_ARGS:-}) >"$hostlog" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 200); do [ -s "$link" ] && break; kill -0 "${pids[0]}" 2>/dev/null || { echo "run-rynth: rynth-host exited: $(tail -n 3 "$hostlog" | tr '\n' ' ')" >&2; exit 1; }; sleep 0.2; done
 [ -s "$link" ] || { echo "run-rynth: rynth-host wrote no link.json in 40 s" >&2; exit 1; }
 
 datargs=(); [ -n "${RYNTH_DAT_DIR:-}" ] && datargs=(--dat-dir "$RYNTH_DAT_DIR")
-node "$here/bridge.mjs" "${origins[@]}" --port "$port" --link-json "$link" "${datargs[@]}" >"$bridgelog" 2>&1 &
+[ -n "${RYNTH_RECORD:-}" ] && datargs+=(--record "$RYNTH_RECORD")
+"${die_with_me[@]}" node "$here/bridge.mjs" "${origins[@]}" --port "$port" --link-json "$link" "${datargs[@]}" >"$bridgelog" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 100); do
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
