@@ -8,6 +8,7 @@ MIT. Needs Node 22+; `npm install` once for the `ws` package.
 | `bridge.mjs` | WebSocket to TCP, in front of an unmodified `rynth-host`. Adds the token from `link.json`, so the page never sees it, and refuses pages not on its `--origin` list. `--record FILE` writes every frame to a file. `--dat-dir PATH` fills in HELLO's `datDir` when the page sent none (a page can't know where the dats are; Rynth reads spells, terrain and walls from there). |
 | `replay.mjs` | Plays a recording's client side into a running `rynth-host` and checks that Rynth answers with the same frames. |
 | `real-host-run.mjs` | Drives a real `rynth-host` through the bridge with the web link client and a hand-built player (no game, no server), and prints what Rynth says and asks for. Run `npm test` once first (it builds `.build/`). |
+| `run-rynth.sh` | The "real Rynth" script DreamWeave Web's own live check (`tools/rynthlink-real.ts --real <script>`) asks for: starts a real `rynth-host` and `bridge.mjs`, prints `READY`, stops both on SIGTERM. Configured by `RYNTH_HOST_CMD`, `RYNTH_PLUGINS` (and optionally `RYNTH_PORT`, `RYNTH_DAT_DIR`). See the header of the script. |
 | `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 13 tests). It is not Rynth. |
 
 ```bash
@@ -31,6 +32,13 @@ with RynthAi and RynthNav behind this bridge; a local ACEmulator server):
 - **A four-point Nav route ran to its end**: the host log says `Once route complete (4 pts)`, and the position the client
   sent changed by about 2.5 m on the way.
 - `/ra jump` and `/ra jumpw 0 700` were accepted (`Start jump`), and the character moved 2 m north.
+
+**DreamWeave's own checker, 2026-12-23.** `run-rynth.sh` is the script its `tools/rynthlink-real.ts --real` asks for. Run with
+that script against the local ACE, with `AC_DW_FILES_DIR` pointing at the dat files and a persistent
+`AC_BROWSER_PROFILE_DIR`, `--only R1` passed R1 (the page links itself to the real Rynth), L (RynthAi locked down before it
+starts), S, C (cleanup) and P (Rynth stopped, port free): "exit 0, 1 step(s) skipped, 0 failed". The skipped step was
+"B, the server build that answers", which a local ACE cannot. The fight, loot, route and switch steps (R2 to R11, W) were
+not completed in this session.
 
 **What it needed from the server.** DreamWeave's client keeps Rynth paused until the server answers its own
 "AutoPlayZone" question (`0x44570005` subscribe, `0x44570006` update: `u32 version 1, u32 flags`, bit 0 = in a Thread).
