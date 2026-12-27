@@ -9,7 +9,8 @@ MIT. Needs Node 22+; `npm install` once for the `ws` package.
 | `replay.mjs` | Plays a recording's client side into a running `rynth-host` and checks that Rynth answers with the same frames. |
 | `real-host-run.mjs` | Drives a real `rynth-host` through the bridge with the web link client and a hand-built player (no game, no server), and prints what Rynth says and asks for. Run `npm test` once first (it builds `.build/`). |
 | `run-rynth.sh` | The "real Rynth" script DreamWeave Web's own live check (`tools/rynthlink-real.ts --real <script>`) asks for: starts a real `rynth-host` and `bridge.mjs`, prints `READY`, stops both on SIGTERM. Configured by `RYNTH_HOST_CMD`, `RYNTH_PLUGINS` (and optionally `RYNTH_PORT`, `RYNTH_DAT_DIR`). See the header of the script. |
-| `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 13 tests). It is not Rynth. |
+| `mock-host.mjs` | A stand-in for `rynth-host` that speaks the real frames, for the tests (`npm test`, 24 tests). It is not Rynth. |
+| `panels-demo.mjs` | A page with Rynth's windows over a stand-in game, to try [rynth_panels.ts](../../clients/web/rynth_panels.ts) against a real `rynth-host`. How to run it is at the top of the file. Rynth draws its windows once a character is in the world, so give it a `--recording`. |
 
 ```bash
 node bridge.mjs --origin http://localhost:3000 --record session.jsonl   # play once with the real client
@@ -132,3 +133,11 @@ The client now also offers `jump` (the host's log: `can: move jump`). `/ra jump`
 ok=True`. The page's position showed the hop: the height rose 0.7 m on the standing jump, and on the forward jump it
 rose 1.7 m and the body landed 2.7 m north of where it started. No Rynth code was changed or copied for this; the
 client only holds keys and Space the way a player would.
+
+## Rynth's windows, in a browser
+
+On 2026-12-26 the demo page showed the windows of a real `rynth-host` (RynthCore `rynthhost` 5feaa1c, a real RynthAi, on
+Windows) in Chromium, through the bridge built into `rynth-host`, with a recorded login replayed into it. The Rynth bar, the dashboard and
+Settings were drawn; clicking, dragging a window, typing in Settings' search box and handing the keyboard back to the page
+worked; the stand-in game got no press, key or wheel turn meant for Rynth. Turning the windows off and on, and a lost WebGL
+context, were tried too. Not tried: a live game under the windows, DreamWeave Web, Firefox, Safari, or a touch screen.

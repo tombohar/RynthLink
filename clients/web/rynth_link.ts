@@ -31,7 +31,7 @@ export const Frame = {
   Selection: 0x07, ReplayBegin: 0x0a, ReplayEnd: 0x0b, ActionResult: 0x0c, ClientChat: 0x0e, BodyState: 0x0f,
   // Rynth to client
   HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84,
-  Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94, Select: 0xa0,
+  Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94, Select: 0xa0, UiTexture: 0xb0, UiFrame: 0xb1,
 } as const;
 
 /** What became of an action Rynth asked for (ACTION_RESULT's status). `Pending` is never sent: see sendActionTracked. */
@@ -71,10 +71,21 @@ export interface RynthLinkOptions {
   face?(degrees: number): void;
   /** Rynth's JUMP: `extent` 0 to 1, and the velocity in the body's frame (x right, y ahead, z up). Adds the `jump` capability. */
   jump?(extent: number, vx: number, vy: number, vz: number): void;
+  /** Rynth's own windows, normally a RynthPanels (rynth_panels.ts). Adds the `ui` capability. */
+  ui?: RynthUi;
   /** Connection state changes, for a status line. */
   onState?(state: LinkState, detail?: string): void;
   /** Used for tests; defaults to the global WebSocket. */
   webSocket?: new (url: string) => WebSocketLike;
+}
+
+/** What draws Rynth's windows (SPEC.md, Panels). RynthPanels in rynth_panels.ts is one. */
+export interface RynthUi {
+  /** Rynth has answered HELLO; `send` sends it one frame (UI_VIEW, UI_INPUT). */
+  connected(send: (type: number, body: Uint8Array) => void): void;
+  /** A UI_TEXTURE or UI_FRAME. */
+  receive(type: number, body: Uint8Array): void;
+  disconnected(): void;
 }
 
 /** The part of WebSocket this file uses. */
@@ -104,6 +115,7 @@ export class RynthLink {
   private queue: Uint8Array[] = [];
   private queuedBytes = 0;
   private rx = new Uint8Array(0);
+  private rxLength = 0;
   private heldKeys = new Set<number>();
   private autoRunning = false;
 
@@ -239,6 +251,7 @@ export class RynthLink {
         this.plugins = list('plugins');
         this.optionalPlugins = list('optionalPlugins');
         this.setState('ready');
+        this.o.ui?.connected((type, body) => this.send(type, body));
         break;
       }
       case Frame.SendAction:
@@ -279,6 +292,10 @@ export class RynthLink {
       case Frame.Face:
         if (body.length >= 4 && this.o.face) this.o.face(v.getFloat32(0, true));
         break;
+      case Frame.UiTexture:
+      case Frame.UiFrame:
+        this.o.ui?.receive(type, body);
+        break;
       default:
         break; // "Ignore a type you don't know."
     }
@@ -291,6 +308,7 @@ export class RynthLink {
     if (this.o.key) caps.add('move');
     if (this.o.jump) caps.add('jump');
     if (this.o.sendActionTracked) caps.add('action_results');
+    if (this.o.ui) caps.add('ui');
     const hello: Record<string, unknown> = {
       protocol: Protocol,
       token: '', // the bridge fills it in from link.json
@@ -328,19 +346,27 @@ export class RynthLink {
   private receive(data: unknown): void {
     if (!(data instanceof ArrayBuffer)) return; // a text frame is not ours
     const chunk = new Uint8Array(data);
-    const buf = new Uint8Array(this.rx.length + chunk.length);
-    buf.set(this.rx, 0); buf.set(chunk, this.rx.length);
+    // Doubles when full, so a big frame in many chunks (the windows' font is megabytes) isn't copied once per chunk.
+    if (this.rxLength + chunk.length > this.rx.length) {
+      const bigger = new Uint8Array(Math.max(this.rxLength + chunk.length, this.rx.length * 2));
+      bigger.set(this.rx.subarray(0, this.rxLength));
+      this.rx = bigger;
+    }
+    this.rx.set(chunk, this.rxLength);
+    this.rxLength += chunk.length;
+    const buf = this.rx, end = this.rxLength;
     let at = 0;
-    while (buf.length - at >= 4) {
+    while (end - at >= 4) {
       const len = new DataView(buf.buffer, buf.byteOffset + at, 4).getUint32(0, true);
       if (len < 1 || len > MAX_FRAME) { this.close(); return; }
-      if (buf.length - at - 4 < len) break;
+      if (end - at - 4 < len) break;
       const type = buf[at + 4]!;
       const body = buf.slice(at + 5, at + 4 + len);
       at += 4 + len;
       this.dispatch(type, body);
+      if (this.rx !== buf) return; // a callback closed the link
     }
-    this.rx = buf.slice(at);
+    if (at > 0) { buf.copyWithin(0, at, end); this.rxLength = end - at; }
   }
 
   private releaseKeys(): void {
@@ -354,7 +380,8 @@ export class RynthLink {
     // SPEC.md: when the connection drops the client releases every key Rynth held.
     this.releaseKeys();
     this.ws = null;
-    this.queue = []; this.queuedBytes = 0; this.rx = new Uint8Array(0);
+    this.queue = []; this.queuedBytes = 0; this.rx = new Uint8Array(0); this.rxLength = 0;
+    this.o.ui?.disconnected();
     if (this.state !== 'closed') this.setState('closed');
   }
 

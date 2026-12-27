@@ -5,7 +5,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 
-const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, ClientChat: 0x0E, BodyState: 0x0F, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84, Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94 };
+const T = { Hello: 1, ServerMessage: 2, Pose: 3, ServerTime: 4, Command: 5, ActionResult: 0x0C, ClientChat: 0x0E, BodyState: 0x0F, HelloAck: 0x81, SendAction: 0x82, Print: 0x83, SendActionTracked: 0x84, Key: 0x90, AutoRun: 0x91, Stop: 0x92, Face: 0x93, Jump: 0x94, UiView: 0x08, UiInput: 0x09, UiTexture: 0xB0, UiFrame: 0xB1 };
 
 function frame(type, body) {
   const f = Buffer.alloc(5 + body.length);
@@ -13,8 +13,20 @@ function frame(type, body) {
   return f;
 }
 
+/** A UI_FRAME body: one rectangle, x 10-110 and y 20-70. `flags` as in SPEC.md, Panels. */
+export function uiPicture({ flags = 0, seq = 1 } = {}) {
+  const b = Buffer.alloc(9 + 12 + 4 * 20 + 6 * 2 + 36); let o = 0;
+  b.writeUInt32LE(seq, 0); b[4] = flags; b.writeUInt32LE(1, 5);
+  b.writeUInt32LE(4, 9); b.writeUInt32LE(6, 13); b.writeUInt32LE(1, 17); o = 21;
+  for (const [x, y] of [[10, 20], [110, 20], [110, 70], [10, 70]]) { b.writeFloatLE(x, o); b.writeFloatLE(y, o + 4); b.fill(255, o + 16, o + 20); o += 20; }
+  for (const i of [0, 1, 2, 0, 2, 3]) { b.writeUInt16LE(i, o); o += 2; }
+  for (const c of [0, 0, 800, 600]) { b.writeFloatLE(c, o); o += 4; }
+  b.writeBigUInt64LE(1n, o); b.writeUInt32LE(0, o + 8); b.writeUInt32LE(0, o + 12); b.writeUInt32LE(6, o + 16);
+  return b;
+}
+
 export function startMockHost({ linkJson, token = 'tok-' + Math.random().toString(36).slice(2), printText = 'Rynth: character in world', features = ['action_results', 'client_chat', 'body_state'] }) {
-  const seen = { hellos: [], serverMessages: [], poses: [], times: [], commands: [], results: [], clientChat: [], bodyStates: [], badToken: 0 };
+  const seen = { hellos: [], serverMessages: [], poses: [], times: [], commands: [], results: [], clientChat: [], bodyStates: [], uiViews: [], uiInputs: [], badToken: 0 };
   const srv = net.createServer((sock) => {
     let rx = Buffer.alloc(0), helloOk = false, tracked = false, nextId = 0;
     sock.on('data', (d) => {
@@ -44,6 +56,14 @@ export function startMockHost({ linkJson, token = 'tok-' + Math.random().toStrin
             sock.write(frame(tracked ? T.SendActionTracked : T.SendAction, a));
           }
         } else if (type === T.ClientChat) seen.clientChat.push({ type: body.readUInt32LE(0), text: body.subarray(4).toString('utf8') });
+        else if (type === T.UiView) {   // a window 100 x 50 at (10, 20): the font (white, bigger than one socket read), then one picture
+          const view = { width: body.readFloatLE(0), height: body.readFloatLE(4), scale: body.readFloatLE(8), visible: body[12] === 1 };
+          seen.uiViews.push(view);
+          if (!view.visible) continue;
+          const t = Buffer.alloc(13 + 512 * 512 * 4, 255); t.writeBigUInt64LE(1n, 0); t[8] = 1; t.writeUInt16LE(512, 9); t.writeUInt16LE(512, 11);
+          sock.write(frame(T.UiTexture, t));
+          sock.write(frame(T.UiFrame, uiPicture()));
+        } else if (type === T.UiInput) seen.uiInputs.push(Buffer.from(body));
         else if (type === T.BodyState) seen.bodyStates.push(body[0]);
         else if (type === T.ActionResult) seen.results.push({ id: body.readUInt32LE(0), status: body[4], code: body.readUInt32LE(5) });
         else if (type === T.Pose) seen.poses.push(Buffer.from(body));

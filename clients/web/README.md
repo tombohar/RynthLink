@@ -15,6 +15,50 @@ short list of chat prefixes, rate limits, `[Rynth` on printed lines).
 | File | What |
 |---|---|
 | [rynth_link.ts](rynth_link.ts) | A small, dependency-free link client for a page, a Web Worker or Node 22+. It is not what DreamWeave runs: it is the page stand-in that [tools/web-bridge](../../tools/web-bridge)'s tests use, and a starting point for another web client. MIT. |
+| [rynth_panels.ts](rynth_panels.ts) | Rynth's own windows (capability `ui`) over the game: draws them with WebGL on a see-through canvas and sends the player's mouse and keys back. No dependencies, and it doesn't need `rynth_link.ts`. MIT. |
+
+## Rynth's windows in a client that has its own link
+
+DreamWeave Web is that case: its client offers no `ui`, so Rynth sends no windows. `rynth_panels.ts` is one file to
+copy in. It needs five connections:
+
+```ts
+import { RynthPanels, UiFrameType } from './rynth_panels';
+
+const panels = new RynthPanels({ parent: elementAroundTheGameCanvas });   // the element must be positioned
+
+// 1. offer 'ui' in HELLO's capabilities
+// 2. on HELLO_ACK:
+panels.connected((type, body) => sendFrame(type, body));                  // it sends UI_VIEW 0x08 and UI_INPUT 0x09
+// 3. on UI_TEXTURE (0xB0) and UI_FRAME (0xB1):
+panels.receive(type, body);
+// 4. when the link closes, for whatever reason:
+panels.disconnected();
+// 5. from a setting or a button:
+panels.show(on);
+```
+
+Things to know:
+
+- **Frame size and rate limits.** The font arrives as one `UI_TEXTURE` of about 15 MB at scale 1.25 (less at 1), so a
+  client that caps incoming frames must allow the protocol's 16 MiB for that type. Pictures come at most about 30
+  times a second, and only when something changed; mouse moves go out as they happen. Neither should count against a
+  limit meant for game actions.
+- **Sharp displays.** `maxScale` is 1.25 because today's `rynth-host` drops the link when the font passes 16 MiB
+  (seen at 1.35, 1.5 and 2.4). The picture is stretched to fit, so text is a little soft there. A larger text size
+  chosen in Rynth's own settings makes the font bigger too, and may reach the same limit.
+- **A crash in today's `rynth-host`** (RynthCore `rynthhost` 5feaa1c): when a page with windows on reconnects, the host
+  sometimes doesn't load its fonts for the new connection and stops. Seen once in 12 connections. It is the
+  host's to fix, not the page's.
+- **Input.** It listens on `window` in the capture phase and stops an event only while a Rynth window wants it, so
+  create it before the game adds capture handlers of its own there. A press and its release go to the same side. While
+  the page holds the pointer (pointer lock) the game has everything. `accepts` lets the page keep events for its
+  own dialogs.
+- **A hostile peer.** Pictures that are cut short or point outside their data are ignored, and textures are capped at
+  128 MB in all. Rynth can draw anything over the game, so show the windows only while the player has them on.
+- **Not covered:** text typed through an input method editor or an on-screen keyboard.
+
+To see it without a game: `tools/web-bridge/panels-demo.mjs`.
 
 ## The bridge
 

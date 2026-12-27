@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rynth windows demo</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14181c; color: #cfd6dd; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; background: #20262c; }
+  #game { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  #scene { width: 100%; height: 100%; display: block; }
+  #line { flex: 1; min-width: 0; padding: 4px 8px; font: inherit; }
+  #log { height: 110px; margin: 0; padding: 6px 12px; overflow: auto; background: #0d1013; white-space: pre-wrap; }
+</style>
+<header>
+  <label><input type="checkbox" id="on" checked> Rynth windows</label>
+  <span id="state">not connected</span>
+  <input id="line" placeholder="A Rynth command, e.g. /ra remote show, then Enter">
+</header>
+<!-- Stands in for the game: it counts the presses, wheel turns and keys that reach it. -->
+<div id="game"><canvas id="scene"></canvas></div>
+<pre id="log"></pre>
+<script type="module">
+  import { RynthLink } from './rynth_link.js';
+  import { RynthPanels } from './rynth_panels.js';
+  const $ = (id) => document.getElementById(id);
+  const say = (text) => { $('log').textContent += text + '\n'; $('log').scrollTop = 1e9; };
+
+  const query = new URLSearchParams(location.search);
+  const panels = new RynthPanels({ parent: $('game'), maxScale: Number(query.get('maxScale') ?? 1.25) });
+  const link = new RynthLink({
+    url: `ws://127.0.0.1:${query.get('port') ?? 9191}`,
+    client: 'Rynth windows demo', account: 'demo', ui: panels,
+    sendAction() {}, print: (_, text) => say(text),
+    onState: (state) => { $('state').textContent = state; },
+  });
+  link.connect();
+  panels.show(true);
+  $('on').onchange = () => panels.show($('on').checked);
+  $('line').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    if (!link.tryCommand($('line').value)) say('Not a Rynth command (or not connected).');
+    $('line').value = '';
+  };
+
+  // A recording made by `bridge.mjs --record` puts a character in the world: what its client sent is sent again.
+  const recording = await fetch('recording.jsonl');
+  if (recording.ok) {
+    const text = await recording.text();
+    while (!link.ready) await new Promise((r) => setTimeout(r, 50));
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      const f = JSON.parse(line);
+      if (f.dir !== 'c2r' || f.hex.slice(8, 10) !== '02') continue;   // a SERVER_MESSAGE: length, type, message
+      link.serverMessage(Uint8Array.from(f.hex.slice(10).match(/../g) ?? [], (h) => parseInt(h, 16)));
+    }
+    say('The recording has been sent.');
+  }
+
+  const reached = { presses: 0, wheel: 0, keys: 0 };
+  const scene = $('scene'), pen = scene.getContext('2d');
+  const paint = () => {
+    scene.width = scene.clientWidth; scene.height = scene.clientHeight;
+    for (let x = 0; x < scene.width; x += 40) for (let y = 0; y < scene.height; y += 40) {
+      pen.fillStyle = (x + y) / 40 % 2 ? '#2c4a3a' : '#35573f'; pen.fillRect(x, y, 40, 40);
+    }
+    pen.fillStyle = '#fff'; pen.font = '14px system-ui';
+    pen.fillText(`the game got ${reached.presses} presses, ${reached.wheel} wheel turns, ${reached.keys} keys`, 12, scene.height - 12);
+  };
+  $('game').addEventListener('pointerdown', () => { reached.presses++; paint(); });
+  $('game').addEventListener('wheel', () => { reached.wheel++; paint(); });
+  window.addEventListener('keydown', () => { reached.keys++; paint(); });
+  new ResizeObserver(paint).observe($('game'));
+  Object.assign(window, { panels, link, reached });   // for the browser's console
+</script>

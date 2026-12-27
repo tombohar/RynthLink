@@ -260,8 +260,11 @@ do not appear, and plugin icons are not sent (Rynth could decode them from the d
 named in HELLO).
 
 Known limits:
-- The font is baked at one size and scaled with the client's `scale`, so text looks soft at
-  large UI scales. Baking at the real scale is planned.
+- `rynth-host` bakes its font at the client's `scale` and sends it as one `UI_TEXTURE`. Above a scale of about 1.25
+  that is more than the 16 MiB a frame may hold, and today's `rynth-host` then drops the link. Until it stays inside
+  the limit by itself, ask for at most 1.25 and stretch the picture on a sharper display.
+- A text box keeps the keyboard until it sees a click elsewhere. When a press goes to the game while bit 2 is set,
+  send Rynth that press and its release as well (it lands on nothing), or the player can't type to the game again.
 - `UI_FRAME` carries the capture flags only. A client that needs to know each window's
   rectangle can hit-test the triangles it last received; a per-window rectangle list is the
   next addition if clicks at window edges misroute.
