@@ -63,13 +63,15 @@ export function parseUiFrame(body: Uint8Array): UiPicture | null {
     for (let i = 0; i < indexCount; i++) indices[i] = v.getUint16(at + i * 2, true);
     at += indexCount * 2;
     const commands: UiCommand[] = [];
+    let used = 0;   // each index is drawn once at most, so checking a picture takes no longer than its size
     for (let c = 0; c < commandCount; c++, at += COMMAND_BYTES) {
       const command: UiCommand = {
         clip: [v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true), v.getFloat32(at + 12, true)],
         texture: v.getBigUint64(at + 16, true),
         vertexOffset: v.getUint32(at + 24, true), indexOffset: v.getUint32(at + 28, true), count: v.getUint32(at + 32, true),
       };
-      if (command.indexOffset + command.count > indexCount || command.vertexOffset > vertexCount) return null;
+      used += command.count;
+      if (used > indexCount || command.indexOffset + command.count > indexCount || command.vertexOffset > vertexCount) return null;
       for (let i = 0; i < command.count; i++) {
         if (command.vertexOffset + indices[command.indexOffset + i]! >= vertexCount) return null;
       }
@@ -205,8 +207,10 @@ export class RynthPanels {
   private lastPoint = '';
   private readonly takenButtons = new Set<number>();
   private readonly takenKeys = new Set<number>();
-  /** A press Rynth took is followed by the browser's own mouse and click events; those are swallowed too. */
-  private swallowUntil = 0;
+  /** A press Rynth took is followed by the browser's own mouse and click events; those are swallowed too, per button. */
+  private readonly swallowUntil = new Map<number, number>();
+  /** After a press on the game, pictures Rynth drew before it heard of the press don't take the keyboard back. */
+  private gameKeysUntil = 0;
   private readonly off: (() => void)[] = [];
 
   constructor(private readonly o: RynthPanelsOptions) {
@@ -483,6 +487,7 @@ export class RynthPanels {
     const p = this.point(e);
     if (this.wants(p) || this.takenButtons.size) {
       this.takenButtons.add(button);
+      this.gameKeysUntil = 0;
       this.input(uiEvent.mouse(p.x, p.y), uiEvent.button(button, true));
       stop(e);
     } else if (this.picture!.wantKeyboard || this.picture!.wantText) {
@@ -490,6 +495,7 @@ export class RynthPanels {
       // click on nothing, so it gets that click too; the game has the press and, from now on, the keys.
       this.input(uiEvent.mouse(p.x, p.y), uiEvent.button(0, true), uiEvent.button(0, false));
       this.picture!.wantKeyboard = this.picture!.wantText = false;
+      this.gameKeysUntil = performance.now() + ANSWER_MS;
     }
   }
 
@@ -498,13 +504,18 @@ export class RynthPanels {
     if (button === undefined || !this.takenButtons.delete(button)) return;
     const p = this.point(e);
     this.input(uiEvent.mouse(p.x, p.y), uiEvent.button(button, false));
-    this.swallowUntil = performance.now() + 50;
+    this.swallowUntil.set(e.button, performance.now() + 50);
     stop(e);
   }
 
   private mouseAfter(e: MouseEvent): void {
     // isTrusted: a click made by the page's own code is not the end of the player's press.
-    if (e.isTrusted && (this.takenButtons.size || performance.now() < this.swallowUntil)) stop(e);
+    if (!e.isTrusted) return;
+    // By the event's own button: one the game holds must be released to the game. A menu releases nothing, and
+    // doesn't open while Rynth has any button.
+    const button = IMGUI_BUTTON[e.button];
+    const taken = e.type === 'contextmenu' ? this.takenButtons.size > 0 : button !== undefined && this.takenButtons.has(button);
+    if (taken || performance.now() < (this.swallowUntil.get(e.button) ?? 0)) stop(e);
   }
 
   private wheel(e: WheelEvent): void {
@@ -518,7 +529,7 @@ export class RynthPanels {
     const vk = virtualKey(e);
     if (!vk || !this.live(e)) return;
     if (isModifier(vk)) { if (!e.repeat) this.input(uiEvent.key(vk, true)); return; }
-    if (!this.picture!.wantKeyboard && !this.picture!.wantText) return;
+    if ((!this.picture!.wantKeyboard && !this.picture!.wantText) || performance.now() < this.gameKeysUntil) return;
     this.takenKeys.add(vk);
     const typed = this.picture!.wantText ? typedCharacter(e) : 0;
     this.input(uiEvent.key(vk, true), typed ? uiEvent.char(typed) : []);

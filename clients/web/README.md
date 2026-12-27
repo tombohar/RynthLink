@@ -44,12 +44,13 @@ Things to know:
   client that caps incoming frames must allow the protocol's 16 MiB for that type. Pictures come at most about 30
   times a second, and only when something changed; mouse moves go out as they happen. Neither should count against a
   limit meant for game actions.
-- **Sharp displays.** `maxScale` is 1.25 because today's `rynth-host` drops the link when the font passes 16 MiB
+- **Sharp displays.** `maxScale` is 1.25 because a `rynth-host` without RynthCore PR 7 drops the link when the font passes 16 MiB
   (seen at 1.35, 1.5 and 2.4). The picture is stretched to fit, so text is a little soft there. A larger text size
-  chosen in Rynth's own settings makes the font bigger too, and may reach the same limit.
-- **A crash in today's `rynth-host`** (RynthCore `rynthhost` 5feaa1c): when a page with windows on reconnects, the host
-  sometimes doesn't load its fonts for the new connection and stops. Seen once in 12 connections. It is the
-  host's to fix, not the page's.
+  chosen in Rynth's own settings makes the font bigger too, and may reach the same limit. With PR 7 the host fits the
+  font to the limit itself, and `maxScale` can go up.
+- **A crash in `rynth-host` without RynthCore PR 7** (`rynthhost` 5feaa1c): when a page with windows on reconnects, the host
+  sometimes doesn't load its fonts for the new connection and stops. Seen once in 12 connections. PR 7
+  fixes it; keep the windows off for players until they have a host with it.
 - **Input.** It listens on `window` in the capture phase and stops an event only while a Rynth window wants it, so
   create it before the game adds capture handlers of its own there. A press and its release go to the same side. While
   the page holds the pointer (pointer lock) the game has everything. `accepts` lets the page keep events for its

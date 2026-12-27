@@ -235,7 +235,8 @@ frame that uses it. Draw with bilinear filtering, clamped, and alpha blending
 (source alpha, one minus source alpha).
 
 **UI_FRAME:** `u32 seq`, `u8 flags`, `u32 listCount`, then per list `u32 vertices`,
-`u32 indices`, `u32 commands`, the vertices, the indices (`u16`), and the commands.
+`u32 indices`, `u32 commands`, the vertices, the indices (`u16`), and the commands. A list's
+commands together draw no more indices than it has; a client may refuse a picture that does.
 
 - **flags:** 1 = a Rynth window is under the pointer, 2 = a text box or window has the
   keyboard, 4 = typed characters are wanted. When bit 1 is set the client keeps the click

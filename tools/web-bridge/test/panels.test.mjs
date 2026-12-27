@@ -16,6 +16,8 @@ const until = async (f, ms = 3000) => { const t = Date.now(); while (!f()) { if 
 let now = 1000;
 function page({ width = 800, height = 600, dpr = 1 } = {}) {
   const window = new EventTarget();
+  const listeners = new Map(), add = window.addEventListener;
+  window.addEventListener = (kind, f, o) => { if (o?.capture) listeners.set(kind, [...(listeners.get(kind) ?? []), f]); add.call(window, kind, f, o); };
   window.devicePixelRatio = dpr;
   const canvas = Object.assign(new EventTarget(), {
     style: {}, width: 0, height: 0, remove() {}, getContext: () => null, getBoundingClientRect: () => ({ left: 0, top: 0, width, height }),
@@ -37,9 +39,16 @@ function page({ width = 800, height = 600, dpr = 1 } = {}) {
     window.removeEventListener(kind, listener);
     return game;
   };
+  /** The same for an event the browser itself made (isTrusted can't be set on a real one, so a plain object stands in). */
+  const trusted = (kind, fields) => {
+    let game = true;
+    const e = { type: kind, isTrusted: true, preventDefault() {}, stopImmediatePropagation() { game = false; }, ...fields };
+    for (const f of listeners.get(kind) ?? []) if (game) f(e);
+    return game;
+  };
   const pointer = (kind, x, y, extra = {}) => fire(kind, { clientX: x, clientY: y, button: kind === 'pointermove' ? -1 : 0, buttons: 0, pointerType: 'mouse', ...extra });
   const key = (kind, code, keyCode, k) => fire(kind, { code, keyCode, key: k, ctrlKey: false, altKey: false, metaKey: false, repeat: false, getModifierState: () => false });
-  return { parent, canvas, fire, pointer, key };
+  return { parent, canvas, fire, trusted, pointer, key };
 }
 
 /** Panels already showing the mock's window (x 10-110, y 20-70). */
@@ -66,6 +75,17 @@ test('UI_FRAME is read, and a damaged one is refused', () => {
   assert.equal(change(9, 0xffffffff), null, 'more vertices than there are');
   assert.equal(change(body.length - 4, 7), null, 'more indices than the list has');
   assert.equal(change(body.length - 12, 1), null, 'a vertex past the end');
+});
+
+test('a picture whose commands add up to more indices than it has is refused, without reading them all', () => {
+  const vertices = 3, indices = 30000, commands = 20000;
+  const big = new Uint8Array(21 + vertices * 20 + indices * 2 + commands * 36), b = new DataView(big.buffer);
+  b.setUint32(5, 1, true); b.setUint32(9, vertices, true); b.setUint32(13, indices, true); b.setUint32(17, commands, true);
+  for (let c = 0; c < commands; c++) b.setUint32(21 + vertices * 20 + indices * 2 + c * 36 + 32, indices, true);
+  const t = process.hrtime.bigint();
+  assert.equal(parseUiFrame(big), null);
+  const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(ms < 250, `${ms.toFixed(0)} ms`);
 });
 
 test('what is under a point', () => {
@@ -130,6 +150,23 @@ test('right and middle buttons are swapped for ImGui, and a second button held a
   assert.deepEqual(inputs().map((b) => b.slice(9)), [uiEvent.button(1, true), uiEvent.button(2, true), uiEvent.button(2, false), uiEvent.button(1, false)]);
 });
 
+test('a button the game holds is released to the game while Rynth has another, and the other way round', () => {
+  const p = page(); shown(p);
+  // The browser's own events only count when they are trusted, which a script can't make: hence the stand-in's field.
+  const mouse = (kind, x, button) => p.trusted(kind, { clientX: x, clientY: 40, button });
+  assert.ok(p.pointer('pointerdown', 500, 40, { button: 2, buttons: 2 })); assert.ok(mouse('mousedown', 500, 2), 'right, on the game');
+  p.pointer('pointermove', 50, 40, { button: 0, buttons: 3 }); assert.ok(!mouse('mousedown', 50, 0), 'left, on the window');
+  p.pointer('pointermove', 50, 40, { button: 2, buttons: 1 }); assert.ok(mouse('mouseup', 50, 2), 'the game hears its button go up');
+  assert.ok(!mouse('contextmenu', 50, 2), 'but no menu opens over the window');
+  assert.ok(!p.pointer('pointerup', 50, 40, { button: 0 }));
+  assert.ok(!mouse('mouseup', 50, 0)); assert.ok(!mouse('click', 50, 0));
+  // Rynth's button goes up first: the game's, just after, is still the game's.
+  p.pointer('pointerdown', 500, 40, { button: 2, buttons: 2 }); p.pointer('pointermove', 50, 40, { button: 0, buttons: 3 });
+  p.pointer('pointermove', 50, 40, { button: 0, buttons: 2 }); assert.ok(!mouse('mouseup', 50, 0));
+  p.pointer('pointerup', 50, 40, { button: 2 }); assert.ok(mouse('mouseup', 50, 2));
+  now += 500; assert.ok(mouse('click', 500, 0), 'later clicks are the game\'s');
+});
+
 test('the wheel, one notch at a time', () => {
   const p = page(); const { inputs } = shown(p);
   const wheel = (x) => p.fire('wheel', { clientX: x, clientY: 40, deltaX: 0, deltaY: 100, deltaMode: 0 });
@@ -150,6 +187,12 @@ test('the keyboard: Rynth\'s while a text box has it, the game\'s again after a 
   assert.ok(p.pointer('pointerdown', 500, 400), 'the game has the press');
   assert.deepEqual(inputs(), [[...uiEvent.mouse(500, 400), ...uiEvent.button(0, true), ...uiEvent.button(0, false)]], 'and Rynth a click on nothing');
   assert.ok(p.key('keydown', 'KeyW', 87, 'w'), 'the game has the keys');
+  picture(2 | 4);
+  assert.ok(p.key('keydown', 'KeyS', 83, 's'), 'also when a picture from before the press comes in after it');
+  p.pointer('pointerdown', 50, 40); p.pointer('pointerup', 50, 40); picture(2 | 4);
+  assert.ok(!p.key('keydown', 'KeyA', 65, 'a'), 'a press on a text box right after gives Rynth the keys at once');
+  p.pointer('pointerdown', 500, 400); picture(2 | 4); now += 500;
+  assert.ok(!p.key('keydown', 'KeyB', 66, 'b'), 'and Rynth can have them again later');
 });
 
 test('when the windows are off, the link is down or the game holds the pointer, everything is the game\'s', () => {
