@@ -1,0 +1,18 @@
+{
+  "name": "rynth-ws-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WebSocket to TCP bridge so a browser client can speak RynthLink to rynth-host",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc ../../clients/web/rynth_link.ts ../../clients/web/rynth_panels.ts ../../clients/web/rynth_shapes.ts --outDir .build --target es2022 --module esnext --moduleResolution bundler --strict --skipLibCheck",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
