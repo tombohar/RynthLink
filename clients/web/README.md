@@ -16,6 +16,7 @@ short list of chat prefixes, rate limits, `[Rynth` on printed lines).
 |---|---|
 | [rynth_link.ts](rynth_link.ts) | A small, dependency-free link client for a page, a Web Worker or Node 22+. It is not what DreamWeave runs: it is the page stand-in that [tools/web-bridge](../../tools/web-bridge)'s tests use, and a starting point for another web client. MIT. |
 | [rynth_panels.ts](rynth_panels.ts) | Rynth's own windows (capability `ui`) over the game: draws them with WebGL on a see-through canvas and sends the player's mouse and keys back. No dependencies, and it doesn't need `rynth_link.ts`. MIT. |
+| [rynth_shapes.ts](rynth_shapes.ts) | Rynth's shapes in the world (capability `draw3d`: route lines and rings): turns them into triangles for the game's own renderer, and the game's camera into the CAMERA Rynth's labels need. No dependencies, and it draws nothing itself. MIT. |
 
 ## Rynth's windows in a client that has its own link
 
@@ -60,6 +61,32 @@ Things to know:
 - **Not covered:** text typed through an input method editor or an on-screen keyboard.
 
 To see it without a game: `tools/web-bridge/panels-demo.mjs`.
+
+## Rynth's route in the world
+
+The game's own renderer has to draw these, because hills and walls must hide them. `rynth_shapes.ts` does the rest:
+
+```ts
+import { cameraBody, ShapeFrameType, shapeSet } from './rynth_shapes';
+
+// 1. offer 'draw3d' in HELLO's capabilities
+// 2. on DRAW3D (0xC0): the triangles to draw until the next one, grouped by opacity
+const set = shapeSet(body);              // null: malformed, keep the last one
+// 3. when the camera or the view's size changed, up to about 30 times a second:
+sendFrame(ShapeFrameType.Camera, cameraBody(landblock, viewProjection, corner, width, height));
+// 4. when the link closes: draw nothing
+```
+
+- **Place.** Points are relative to the south-west corner of `set.landblock`. Outdoors that corner is at
+  `(XX * 192, 0, YY * 192)`; in a dungeon it is wherever the client puts that dungeon. Skip a set whose landblock the
+  client isn't showing.
+- **Drawing.** Both faces, alpha blended, depth test on, depth write off, with a small depth offset towards the camera.
+  Colours are sRGB.
+- **Camera.** `viewProjection` is WebGL's (by column, depth -w to w). `width` and `height` are in the pixels UI_VIEW
+  counts in, since the labels are drawn in Rynth's windows' picture. Send it outdoors too: a client whose cell id is 0
+  in the open has to take the landblock from the player's position, or the labels stay where they last were.
+
+Tried on 2026-12-28 in a local copy of DreamWeave Web (from `770177f`): RynthAi's route outdoors and a dungeon patrol.
 
 ## The bridge
 

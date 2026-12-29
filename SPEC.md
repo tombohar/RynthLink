@@ -397,6 +397,8 @@ player's, which the points are relative to; 0 when empty), `u32 count`, then `co
 | 2 | Ring | `x y z radius thickness height`: a flat band on the ground with a wall of that height |
 | 3 | Triangle | `x1 y1 z1 x2 y2 z2 x3 y3 z3`, filled |
 
+`thickness` is half the width: the band reaches that far to each side of the line, and of the radius.
+
 Rynth sends it only when the shapes change; an empty one (count 0) clears them. At most 256 rings, 512
 lines and 8192 triangles. A client that meets a kind it doesn't know stops reading that DRAW3D there.
 
@@ -462,7 +464,5 @@ than in this protocol: about 34 plugin functions RynthAi calls are still empty i
 (first count, including vendor, trade and world markers), and RynthAi still reads the retail
 client's memory for the fellowship and the game clock. That is RynthHost's work; a client
 maker has nothing to do for it.
-3. What does `thickness` in a DRAW3D line or ring mean: the full width, or half of it? SPEC.md doesn't say and
-   renderers may read it differently.
-4. The three frames in Things only the client knows are specified from what the other design's host offers, not
+3. The three frames in Things only the client knows are specified from what the other design's host offers, not
    from a Rynth that reads them. Whether Rynth wants them in this form, or at all, is its call.
